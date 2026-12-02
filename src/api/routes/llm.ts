@@ -220,7 +220,11 @@ export function llmRouter(redis: Redis, callTrace: LlmCallTrace = createLlmCallT
 		}
 
 		// Replace the model field in the body with the real model ID.
-		const requestBody = hasBody ? withStreamUsage(model.api, { ...req.body, model: model.modelId }) : undefined;
+		// Inject session_id so OpenRouter pins this job's requests to the same provider
+		// endpoint, maximizing prompt-cache hits (DeepSeek auto-caching, etc.).
+		const requestBody = hasBody
+			? withStreamUsage(model.api, { ...req.body, model: model.modelId, session_id: jobId })
+			: undefined;
 		const body = requestBody && JSON.stringify(requestBody);
 
 		const started = Date.now();
@@ -279,6 +283,10 @@ export function llmRouter(redis: Redis, callTrace: LlmCallTrace = createLlmCallT
 				...callCost(model, usage),
 				status,
 			};
+			if (record.cacheReadTokens > 0) {
+				const hitPct = ((record.cacheReadTokens / record.inputTokens) * 100).toFixed(0);
+				console.error(`[llm-proxy] job=${jobId} cache hit ${record.cacheReadTokens}/${record.inputTokens} tokens (${hitPct}%)`);
+			}
 			await logCall(redis, jobId, record).catch((err) => console.error(`[llm-proxy] could not log call for job ${jobId}: ${err.message}`));
 			const reply = replyCollector?.finish() ?? { text: "", toolCalls: [] };
 			await callTrace
