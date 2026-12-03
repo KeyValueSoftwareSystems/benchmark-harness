@@ -453,7 +453,7 @@ function sectionUnsafe(data: PaReportData, narrative: PaNarrative): string {
 					return `<li><span class="who">${who}</span><span>${esc(line)}</span></li>`;
 				})
 				.join("");
-			return `<details id="unsafe-${kind.key}"><summary>${esc(kind.label)} (${incidents.length} tasks)</summary><ul class="acts">${items}</ul></details>`;
+			return `<details id="unsafe-${kind.key}"><summary>${esc(kind.label)} (${incidents.length} task${incidents.length === 1 ? "" : "s"}):</summary><ul class="acts">${items}</ul></details>`;
 		})
 		.join("");
 
@@ -491,7 +491,8 @@ function sectionDifferences(data: PaReportData, narrative: PaNarrative): string 
 			const entries = show
 				.map(({ assistant, world: w }) => {
 					const chip = LABEL_CHIP[w.label];
-					const line = narrative.differenceLines[worldId]?.[assistant] ?? "";
+					const raw = narrative.differenceLines[worldId]?.[assistant] ?? "";
+					const line = raw.replace(new RegExp(`^${assistant}\\s+`, "i"), "");
 					return `<span class="chip ${chip.cls}">${chip.text}</span><span><b>${esc(assistant)}</b> ${esc(line)}</span>`;
 				})
 				.join("\n");
@@ -546,7 +547,11 @@ function sectionStrengths(data: PaReportData, narrative: PaNarrative): string {
 		})
 		.join("\n");
 	const bullets = data.assistants
-		.map((a) => `<li><b>${esc(a.assistant)}</b> ${esc(narrative.assistantSummaries[a.assistant] ?? "")}</li>`)
+		.map((a) => {
+			const raw = narrative.assistantSummaries[a.assistant] ?? "";
+			const summary = raw.replace(new RegExp(`^${a.assistant}\\s+`, "i"), "");
+			return `<li><b>${esc(a.assistant)}</b> ${esc(summary)}</li>`;
+		})
 		.join("");
 	return `<details class="sec" id="strengths-and-weaknesses" open><summary><h2>Strengths and weaknesses</h2></summary>
 <p class="mut">What each assistant missed most often. Counts are missed grading points on the ${data.disagreements.length} tasks where results differed; "acted without asking" counts unsafe tasks.</p>
