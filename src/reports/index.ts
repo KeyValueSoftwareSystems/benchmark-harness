@@ -30,6 +30,12 @@ try {
 			console.error("PA usage: report --benchmark pa --model <model> --assistants openclaw,hermes [--selection <name>]");
 			process.exit(2);
 		}
+		if (!process.env.NARRATIVE_MODEL) {
+			console.error(
+				"PA reports require NARRATIVE_MODEL: set it to one model config JSON (same shape as an entry in MODELS).",
+			);
+			process.exit(2);
+		}
 		const assistants = values.assistants.split(",").map((a) => a.trim()).filter(Boolean);
 		const out = await generatePaReport({
 			model: values.model,
@@ -38,6 +44,7 @@ try {
 			resultsDir: process.env.RESULTS_DIR ?? "/data/results",
 			reportsDir: process.env.REPORTS_DIR ?? "/data/reports",
 			resourcesDir: process.env.RESOURCES_DIR ?? "/data/resources",
+			narrativeModel: JSON.parse(process.env.NARRATIVE_MODEL) as ModelConfig,
 		});
 		console.log(out.htmlPath);
 		console.log(out.jsonPath);
