@@ -198,7 +198,7 @@ export async function scorePaRun(job: Job, result: ResultPayload | undefined): P
 
 export const pa: Benchmark = {
 	name: "pa",
-	concurrency: 2,
+	concurrency: 4,
 	modelAccess: ModelAccess.proxy,
 	score: scorePaRun,
 
