@@ -28,10 +28,10 @@ Let everyone at KeyValue test new models on benchmarks the company owns, using t
 - Per-user model connections (KV LiteLLM and custom), keys encrypted at rest and write-only.
 - Postgres is the source of truth. Run history, ownership and audit survive restarts.
 - Separate, independently built services in one repo: `backend/`, `agent/`, `gateway/`, `frontend/`.
+- Benchmarks may declare per-run target services (`benchmark.yaml` `targets`): each image is spun up in the run's own namespace, reachable only by that run's agent, and torn down with the namespace.
 
 ## Non-goals (for this design)
 
-- Challenge target machines (the old Compose "target" stacks). Benchmarks in v1 run a single agent Pod; multi-container targets are a later extension to the spec.
 - Testing agentic or multi-agent systems; engineers building benchmarks through the UI (template upload); budgets (LiteLLM owns spend limits); multi-node scheduling; the reports and Slack-bot services (they will read Postgres later).
 
 ## Anti-goals
@@ -87,6 +87,6 @@ Added after the reviewer pass (my calls): `agent/` is copy-and-adapt from `main`
 4. Can one user hold several LiteLLM keys?
 5. Should the gateway record token usage per run? Proposed: not in v1.
 6. Where do per-model result files and reports live (Postgres JSONB in v1, my call)?
-7. Local development loop: proposed k3d for the cluster pieces; the old "always Docker Compose" rule no longer fits.
+7. Local development loop (decided): k3d for the cluster pieces, driven by Tilt for the long-lived harness services (see [specs/runtime.md](specs/runtime.md#local-development)); the old "always Docker Compose" rule no longer fits. Tilt does not manage per-run namespaces, Jobs or target Pods — the worker does.
 8. Spec details a real benchmark may need (files mounted into the agent, per-challenge resources); v1 assumes everything is baked into the image.
 9. Not yet verified: better-auth with Express 5 (documented to work when its handler is mounted before the JSON body parser); streaming through the gateway for both API styles; LiteLLM model-list and thinking-level handling.

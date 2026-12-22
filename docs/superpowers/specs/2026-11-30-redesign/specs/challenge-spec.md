@@ -12,6 +12,7 @@ my-benchmark/
       challenge.yaml        # per-challenge metadata (required)
       ...                   # assets, baked into the image
   extension/                # pi extension(s) for the agent (index.ts per extension)
+  targets/                  # optional: build sources for each targets[] image
   Dockerfile                # FROM the base agent image; adds extension + assets
   .github/workflows/image.yml   # builds and pushes the image (template provided)
 ```
@@ -34,6 +35,13 @@ resources:                     # agent Pod, requests = limits
 egress:
   domains: []                  # HTTP(S) allowlist, enforced by the egress proxy
   hosts: []                    # raw TCP targets [{host, port}], enforced by NetworkPolicy
+targets:                       # optional; service images spun up in each run's namespace
+  - name: web                  # unique slug within the benchmark
+    image: ghcr.io/keyvalue/target-web   # repository only, no tag
+    port: 8080                 # port the agent reaches
+    readiness: /healthz        # HTTP path or tcp:<port>
+    env: { FLAG: "..." }       # optional env vars for the target Pod
+    resources: { cpu: "500m", memory: 512Mi }
 sandbox:
   readOnlyPaths: [/challenge]  # visible to the model's tools; /work is always writable
   env: []                      # extra env vars passed into the sandbox (default none)
@@ -42,7 +50,8 @@ result:                        # how the platform shows a result
   kind: flag                   # flag | score | custom
 ```
 
-- `image` is a repository. The platform resolves the tag **to the commit SHA that was cloned** (the CI template tags images with `github.sha`) and pins the digest. This avoids a spec that has to name its own commit.
+- `image` (and each `targets[].image`) is a repository. The platform resolves the tag **to the commit SHA that was cloned** (the CI template tags images with `github.sha`) and pins the digest. This avoids a spec that has to name its own commit.
+- `targets` are spun up per run inside the run's own namespace and reachable only by that run's agent (see [runtime.md](runtime.md)). Each target image follows the same CI/pinning convention as the agent image; the agent reaches it at `TARGET_<NAME>_HOST:TARGET_<NAME>_PORT`.
 - `egress.domains`: hostnames the model's tools may reach over HTTP(S), via the egress proxy (e.g. `pypi.org`). Exact names, or `*.example.com` for subdomains; no bare `*`. Default empty, meaning tools have no internet.
 - `egress.hosts`: `{host, port}` raw TCP targets, enforced as NetworkPolicy rules (e.g. a target machine a challenge attacks). Private and metadata ranges are rejected at registration.
 - Both lists are shown to the registering admin and recorded with the benchmark version.
@@ -71,6 +80,8 @@ The image must be `FROM ghcr.io/<org>/bench-agent-base:<tag>` and:
 - contain every challenge asset it needs; v1 does not mount files into the Pod;
 - run model-facing tools only through the base image's sandboxed shell. Paths the tools may read (challenge files) are declared in `benchmark.yaml` under `sandbox.readOnlyPaths`; everything else, including the extension and any expected answers, stays hidden from the model.
 
+Target images are independent of the agent base image. The benchmark repo builds each one its own way, tags it with the commit SHA, and pushes it to GHCR. Each runs as a non-root Pod with no service-account token and no egress by default (see [runtime.md](runtime.md)).
+
 The platform checks only that the digest exists and (cheaply, via the image's labels) that `org.opencontainers.image.revision` equals the cloned commit when present. It does not run the image at registration.
 
 ## Loading (registration)
@@ -91,7 +102,7 @@ flowchart LR
 
 1. Clone `gitUrl@ref` shallowly; record the resolved commit SHA.
 2. Parse `benchmark.yaml` and every `challenges/*/challenge.yaml` with the shared zod schema in `backend/src/lib/spec.ts`. Reject unknown `apiVersion`, duplicate ids, id/directory mismatch, bad slugs, oversized files, and (for `egress`) disallowed destinations.
-3. Resolve `<image>:<sha>` to a digest in GHCR; fail clearly when absent.
+3. Resolve the agent `<image>:<sha>` and each `targets[].image:<sha>` to a digest in GHCR; fail clearly when absent.
 4. In one transaction, insert a benchmark version (`git_url`, `ref`, `commit_sha`, `image_digest`, `spec`) and its challenges. The previous versions stay for history; the newest `ready` version of a `name` is what the UI offers.
 
 ## Versioning

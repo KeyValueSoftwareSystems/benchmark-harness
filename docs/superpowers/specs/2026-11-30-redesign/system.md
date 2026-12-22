@@ -37,6 +37,7 @@ flowchart LR
 
   subgraph R["namespace: run-id, one per run"]
     agent[agent Pod]
+    tgt[target Pods + Services]
   end
 
   ing --> fe
@@ -45,8 +46,9 @@ flowchart LR
   api --> rd
   worker --> pg
   worker --> rd
-  worker -->|"create Job, Secret, policy"| R
+  worker -->|"create namespace, Secret,<br/>policy, targets, Job"| R
   worker -->|"HTTP 8080: run, state, result"| agent
+  agent -->|"declared target ports only"| tgt
   agent -->|"model calls with proxy id"| gw
   agent -->|OTLP spans| otel
   agent -->|"tool HTTP(S) via proxy"| px
@@ -64,9 +66,9 @@ flowchart LR
 ## Cluster layout
 
 - Namespace `harness`: api, worker, gateway, frontend, Postgres, Redis, RBAC for the worker.
-- One namespace `run-<runId>` per run, holding the agent Job, a Secret with the run's env, and a NetworkPolicy. Deleting the namespace is the whole cleanup.
+- One namespace `run-<runId>` per run, holding the agent Job, any target Pods/Services declared in `benchmark.yaml`, a Secret with the run's env, and the NetworkPolicies. Deleting the namespace is the whole cleanup.
 - Worker ServiceAccount: create/get/watch/patch/delete Namespaces (patch for the Pod Security labels), and Jobs, Secrets, NetworkPolicies, ResourceQuotas, Pods (read, and logs) in the run namespaces. The authoritative list is whatever `runtime.md` creates; extend this if it grows. Nothing cluster-wide beyond namespace management. The api ServiceAccount has no Kubernetes permissions.
-- Manifests live in `deploy/` (Kustomize base plus a local overlay).
+- Manifests live in `deploy/` (Kustomize base plus a local overlay). Local dev runs on k3d and is driven by a root `Tiltfile` for the long-lived harness services (see `specs/runtime.md`); per-run namespaces, Jobs and target Pods are created by the worker, not Tilt.
 
 ## Flows
 
@@ -98,7 +100,7 @@ sequenceDiagram
 
 1. `POST /benchmarks {gitUrl, ref}`. The api records a `benchmarks` row in status `loading` and enqueues a load job.
 2. The worker shallow-clones the ref (git token from a cluster Secret for private repos), reads `benchmark.yaml`, validates it against the schema ([challenge-spec.md](specs/challenge-spec.md)).
-3. It resolves `image:<commit sha>` to a digest in GHCR. A missing image fails the load with a clear message ("CI has not published this commit yet").
+3. It resolves the agent `image:<commit sha>` and each `targets[].image:<commit sha>` to a digest in GHCR. A missing image fails the load with a clear message ("CI has not published this commit yet").
 4. It upserts the benchmark version and its challenges in one transaction and marks it `ready`. Re-registering the same URL with a new ref or commit creates a new version; old runs keep pointing at their version.
 
 ### Start a run (user)
@@ -112,13 +114,16 @@ sequenceDiagram
   participant W as worker
   participant K as k3s API
   participant A as agent Pod
+  participant T as target Pods
   participant GW as gateway
   User->>API: POST /runs modelId, benchmarkId, challengeKeys
   API->>DB: run_requests and runs, status queued
   API->>Q: one job per run
   Q->>W: run job
   W->>DB: starting
-  W->>K: namespace, Secret, NetworkPolicy, Job
+  W->>K: namespace, NetworkPolicies
+  W->>K: target Pods + Services (wait ready)
+  W->>K: Secret (with target hosts), Job
   W->>W: store proxy id in Redis
   K->>A: start Pod from image digest
   W->>A: POST /run prompt
@@ -126,6 +131,7 @@ sequenceDiagram
   loop every 2s until done, error, cancel or deadline
     W->>A: GET /state
     A->>GW: model calls with proxy id
+    A->>T: reach declared target ports
   end
   W->>A: GET /result
   W->>DB: store result, done
@@ -135,12 +141,14 @@ sequenceDiagram
 
 1. `POST /runs {modelId, benchmarkId, challengeIds}`. The api checks the model belongs to the caller and the benchmark is `ready`, inserts a `run_requests` row and one `runs` row per challenge (`queued`), then enqueues one BullMQ job per run on the benchmark's queue.
 2. A worker takes the job (per-benchmark concurrency), marks the run `starting`, and:
-   - creates `run-<id>`, the per-run Secret (gateway URL, proxy id, challenge context) and NetworkPolicy;
+   - creates `run-<id>` and the NetworkPolicies;
+   - creates the target Pods and Services declared in `benchmark.yaml` and waits for each target to become ready (see [specs/runtime.md](specs/runtime.md));
+   - reads the target Service ClusterIPs and creates the per-run Secret (gateway URL, proxy id, challenge context, `TARGET_<NAME>_HOST`/`TARGET_<NAME>_PORT`);
    - writes the proxy id to Redis (connection id, run id, TTL = timeout + margin);
    - creates the Job from `image@digest`.
-3. It waits for the Pod to become ready, calls the agent's `POST /run` with the prompt, marks the run `running`, and polls `GET /state`.
+3. It waits for the Pod to become ready, calls the agent's `POST /run` with the prompt, marks the run `running`, and polls `GET /state`. The agent reaches the targets on their declared ports only; targets have no egress and are reachable by no other run.
 4. On `done` it fetches `GET /result`, writes the result to Postgres, and marks the run `done`. On error, timeout or cancel it records that instead.
-5. In a `finally`: delete the proxy id, give the agent time to flush traces (SIGTERM grace), delete the namespace.
+5. In a `finally`: delete the proxy id, give the agent time to flush traces (SIGTERM grace), delete the namespace — which removes both the agent Job and every target Pod/Service.
 
 ### Model calls
 
@@ -153,9 +161,9 @@ The agent's model config points at the gateway with the proxy id as its API key.
 ## Security model
 
 - **Keys:** AES-256-GCM at rest; the master key comes from AWS Secrets Manager (fetched at start by the backend and gateway, held in memory). Keys are write-only through the API. Plaintext is only ever held in memory by the gateway (to forward requests) and the backend's connection service (to encrypt on write, and to list a connection's models server-side using the shared host-check module); it is never returned or logged. So both services fetch the master key.
-- **Agents:** the Pod's env holds a revocable proxy id and the gateway URL, never a key. Egress is deny-all except the gateway (plus any spec-declared allowlist, validated by the admin at registration).
-- **Network:** NetworkPolicy in each run namespace allows ingress only from the worker's Pods (to port 8080) and egress only to the gateway (and DNS). Postgres and Redis accept connections only from `harness` namespace Pods; no run Pod can reach them. k3s's bundled flannel enforces NetworkPolicy.
-- **Egress proxy:** agent tools reach the internet only through `egress-proxy`. The run's NetworkPolicy allows egress to the gateway, the collector and the proxy and nothing else (no DNS egress, so no DNS tunnelling; service addresses are injected as ClusterIPs). The proxy allows or denies each request by `CONNECT` hostname or `Host` against the run's `egress.domains`, identifies the run by source Pod IP (the worker writes `egress:<podIP>` to Redis at start and deletes it at the end), resolves the name itself and applies the gateway's private-address check, and does no TLS interception. Raw TCP targets are IP and port rules in the NetworkPolicy from `egress.hosts`.
+- **Agents:** the Pod's env holds a revocable proxy id and the gateway URL (plus the run's target hosts), never a key. Egress is deny-all except the gateway, the benchmark's own target Pods, and any spec-declared allowlist validated by the admin at registration.
+- **Network:** NetworkPolicies in each run namespace allow the agent ingress only from the worker's Pods (to port 8080) and egress only to the gateway, the collector and the egress-proxy in `harness`, the benchmark's own target Pods (on their declared ports), and any spec allowlist. Target Pods accept traffic only from the agent, have egress denied, and are visible to no other run. Postgres and Redis accept connections only from `harness` namespace Pods; no run Pod can reach them. k3s's bundled flannel enforces NetworkPolicy.
+- **Egress proxy:** agent tools reach the internet only through `egress-proxy`. The run's NetworkPolicy allows egress to the gateway, the collector, the proxy and the run's own target Pods and nothing else (no DNS egress, so no DNS tunnelling; service addresses are injected as ClusterIPs). The proxy allows or denies each request by `CONNECT` hostname or `Host` against the run's `egress.domains`, identifies the run by source Pod IP (the worker writes `egress:<podIP>` to Redis at start and deletes it at the end), resolves the name itself and applies the gateway's private-address check, and does no TLS interception. Raw TCP targets are IP and port rules in the NetworkPolicy from `egress.hosts`.
 - **Tool sandbox:** inside each agent Pod, the model's shell commands run in a bubblewrap sandbox with an empty environment, a read-only root, a private `/proc` and a single writable `/work` (see `specs/runtime.md`). The agent host's env, code and extensions are not visible to the model.
 - **Pods:** run Pods use a restricted Pod Security profile (non-root, no privilege escalation, dropped capabilities, no service-account token mounted) and CPU/memory limits plus a namespace ResourceQuota.
 - **Supply chain:** images are pinned by digest at load; a benchmark's image can only change by registering a new version.
