@@ -1,0 +1,469 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Benchmark Harness — High-Level Architecture</title>
+  <style>
+    :root { color-scheme: light; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 2rem;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      background: #f7f7f5;
+      color: #1c1c1c;
+    }
+    main { max-width: 1400px; margin: 0 auto; }
+    h1 { font-size: 1.4rem; font-weight: 600; margin: 0 0 0.4rem; }
+    .subtitle {
+      color: #5a5a5a;
+      font-size: 0.95rem;
+      margin: 0 0 1rem;
+      max-width: 80ch;
+      line-height: 1.5;
+    }
+    .toolbar { display: flex; gap: 0.5rem; margin-bottom: 0.75rem; }
+    .toolbar button {
+      border: 1px solid #d3d3d0;
+      background: #ffffff;
+      color: #1c1c1c;
+      border-radius: 8px;
+      padding: 0.4rem 0.8rem;
+      font-size: 0.85rem;
+      cursor: pointer;
+    }
+    .toolbar button:hover { background: #f0f0ee; }
+    .toolbar .hint {
+      margin-left: auto;
+      align-self: center;
+      font-size: 0.8rem;
+      color: #6b6b6b;
+    }
+    .diagram {
+      position: relative;
+      background: #ffffff;
+      border: 1px solid #e3e3e0;
+      border-radius: 10px;
+      height: 80vh;
+      overflow: hidden;
+      cursor: grab;
+      user-select: none;
+    }
+    .diagram:active { cursor: grabbing; }
+    .diagram .mermaid {
+      position: absolute;
+      inset: 0;
+      margin: 0;
+      padding: 0;
+      display: block;
+      overflow: visible;
+      background: transparent;
+    }
+    .diagram svg {
+      position: absolute;
+      top: 0;
+      left: 0;
+      max-width: none !important;
+      transform-origin: 0 0;
+    }
+    .section {
+      margin-top: 1.25rem;
+      background: #ffffff;
+      border: 1px solid #e3e3e0;
+      border-radius: 10px;
+      padding: 1.25rem 1.5rem;
+    }
+    .section h2 { font-size: 1.05rem; font-weight: 600; margin: 0 0 0.75rem; }
+    .section h3 { font-size: 0.95rem; font-weight: 600; margin: 1rem 0 0.4rem; }
+    .section dl {
+      margin: 0;
+      display: grid;
+      grid-template-columns: max-content 1fr;
+      gap: 0.5rem 1rem;
+    }
+    .section dt { font-weight: 600; font-size: 0.9rem; }
+    .section dd {
+      margin: 0;
+      font-size: 0.9rem;
+      color: #3a3a3a;
+      line-height: 1.55;
+    }
+    .section p, .section li {
+      font-size: 0.9rem;
+      color: #3a3a3a;
+      line-height: 1.6;
+    }
+    .section ul, .section ol { margin: 0.4rem 0; padding-left: 1.25rem; }
+    .section li { margin-bottom: 0.25rem; }
+    .section table {
+      border-collapse: collapse;
+      width: 100%;
+      font-size: 0.88rem;
+      margin: 0.4rem 0;
+    }
+    .section th, .section td {
+      border: 1px solid #e6e6e3;
+      padding: 0.4rem 0.6rem;
+      text-align: left;
+      vertical-align: top;
+      color: #3a3a3a;
+    }
+    .section th { background: #f5f5f2; font-weight: 600; color: #1c1c1c; }
+    .section code {
+      background: #f2f2ef;
+      padding: 0.05rem 0.3rem;
+      border-radius: 4px;
+      font-size: 0.85em;
+    }
+    .section .flow { margin-top: 0.75rem; }
+    details summary { cursor: pointer; font-weight: 600; font-size: 0.9rem; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Benchmark Harness — High-Level Architecture</h1>
+    <p class="subtitle">
+      The Benchmark Harness lets people at KeyValue test AI models against company-owned benchmarks.
+      A user signs in with Google, picks one of their own models and a benchmark, and the platform runs
+      the benchmark in an isolated Kubernetes Job. Benchmarks are git repositories the company owns;
+      every run is its own fresh namespace, the agent never holds a real model API key, and a record of
+      who ran what is kept in Postgres. This page shows every part of the system, how the main flows
+      work, and the rules that keep it safe.
+    </p>
+
+    <div class="toolbar">
+      <button id="zoom-in" type="button">Zoom in</button>
+      <button id="zoom-out" type="button">Zoom out</button>
+      <button id="fit" type="button">Fit</button>
+      <button id="reset" type="button">Reset</button>
+      <span class="hint">Wheel to zoom · drag to pan</span>
+    </div>
+    <div class="diagram">
+      <pre class="mermaid">
+flowchart TB
+  user([Person in a browser])
+
+  subgraph H["namespace: harness (the platform itself)"]
+    fe["frontend<br/>the web page people open in their browser<br/>(SvelteKit + ui-sdk, served by nginx)"]
+    ing["Ingress<br/>the front door: routes traffic<br/>/ → frontend, /api → api"]
+    api["api (backend web server)<br/>handles sign-in and all requests,<br/>checks permissions, queues work"]
+    worker["worker (background job runner)<br/>1. loads benchmark repos from git<br/>2. for each run: creates the k8s Job<br/>+ any target services, starts it,<br/>watches progress, saves the result,<br/>then cleans up"]
+    gw["gateway<br/>the only path from a running agent to an LLM;<br/>uses the user's stored key on the agent's behalf"]
+    otel["otel-collector<br/>relays agent trace spans to Netra"]
+    px["egress-proxy<br/>the only internet route for agent tools;<br/>allows only approved domains"]
+    pg[("Postgres<br/>the source of truth: users, benchmarks,<br/>connections, models, runs, audit log")]
+    rd[("Redis<br/>job queues (BullMQ)<br/>+ temporary proxy ids")]
+  end
+
+  subgraph R["namespace: run-id (one fresh namespace per run)"]
+    np["NetworkPolicies<br/>worker may connect; agent may reach only<br/>gateway, egress-proxy, collector and its targets"]
+    sec["Secret<br/>config handed to the agent:<br/>gateway URL, proxy id, challenge details,<br/>target hosts — never the real API key"]
+    agent["agent Pod<br/>where the model actually runs:<br/>pi agent host + sandbox + benchmark code"]
+    tgt["target Pods + Services<br/>per-run helper services the benchmark<br/>declares (reachable only by the agent)"]
+  end
+
+  git[("Git repo<br/>benchmark.yaml + code")]
+  ghcr[("GHCR<br/>agent base + benchmark images")]
+  aws[("AWS Secrets Manager<br/>master encryption key")]
+  llm[("LLM provider<br/>KV LiteLLM / custom")]
+  web[("Allowlisted sites")]
+  netra[("Netra")]
+
+  user -->|HTTPS| ing
+  ing --> fe
+  ing -->|/api| api
+  api --> pg
+  api --> rd
+  api -->|"enqueue a run"| rd
+  worker --> pg
+  worker -->|"dequeue work"| rd
+  worker -->|"1. clone benchmark spec"| git
+  worker -->|"2. resolve image digest"| ghcr
+  worker -->|"3. create Job + config + targets"| R
+  worker -->|"4. start run, poll progress,<br/>collect result"| agent
+  agent -->|"model calls with proxy id"| gw
+  agent -->|OTLP spans| otel
+  agent -->|"tool HTTP(S) via proxy"| px
+  agent -->|"declared target ports only"| tgt
+  px -->|"approved domains only"| web
+  gw -->|"look up proxy id"| rd
+  gw -->|"load + decrypt connection"| pg
+  gw -->|"forward with real key,<br/>host-checked"| llm
+  otel --> netra
+  R -.->|"image pulled by k3s"| ghcr
+  api -.->|"fetch master key"| aws
+  gw -.->|"fetch master key"| aws
+      </pre>
+    </div>
+
+    <section class="section">
+      <h2>What each part does (plain language)</h2>
+      <dl>
+        <dt>Ingress</dt>
+        <dd>The front door of the cluster. Routes <code>/api</code> to the backend and everything else to the frontend, same-origin, so the session cookie is first-party.</dd>
+
+        <dt>frontend</dt>
+        <dd>The web interface people see in their browser (SvelteKit SPA + ui-sdk, served by nginx). It only calls the backend API; it never holds keys. Screens: Login, Benchmarks, Runs, Models &amp; connections, and Admin (benchmarks, users, audit log).</dd>
+
+        <dt>api</dt>
+        <dd>The backend web server (Express 5). Handles Google sign-in (better-auth), answers REST requests, enforces permissions in the service layer (owners and admins), and puts benchmark loads and runs onto the queue. It never touches Kubernetes.</dd>
+
+        <dt>worker</dt>
+        <dd>The background job runner — the half of the backend that does the heavy lifting. It has two jobs:
+          <br>• <strong>Benchmark loading:</strong> clones a benchmark's git repo, validates <code>benchmark.yaml</code> and <code>challenges/*/challenge.yaml</code>, resolves the agent image and each target image to a digest in GHCR, inserts the benchmark version + challenges in Postgres, and marks it ready (or records a load error).
+          <br>• <strong>Run execution:</strong> for each queued run, it creates a fresh Kubernetes namespace, NetworkPolicies, any target Pods/Services and a Secret, writes a temporary proxy id to Redis, creates the Kubernetes Job from the pinned image, starts the agent, polls its progress (watching for cancel/timeout), collects the result into Postgres, then deletes the namespace.
+          <br>It is the only service with Kubernetes permissions, and it never handles the user's real API key.</dd>
+
+        <dt>gateway</dt>
+        <dd>The only route from a running agent to an LLM. It looks up the agent's temporary proxy id, loads and decrypts the user's connection from Postgres, checks the target host is safe (no private/metadata addresses), and forwards the request streaming the response back. Speaks OpenAI-style and Anthropic-style requests.</dd>
+
+        <dt>egress-proxy</dt>
+        <dd>The only way agent tools can reach the internet. It allows or denies each request by hostname against the benchmark's <code>egress.domains</code> allowlist, identifies the run by its Pod IP, resolves names itself, and applies the private-address check.</dd>
+
+        <dt>agent Pod</dt>
+        <dd>The isolated Pod (one per run) where the model actually runs: the pi agent host plus the benchmark's extension, inside a bubblewrap sandbox so the model cannot see secrets or the host.</dd>
+
+        <dt>target Pods</dt>
+        <dd>Optional per-run helper services a benchmark declares in <code>benchmark.yaml</code> (for example a vulnerable service the agent must attack). The worker starts them fresh for every run, the agent can reach them on their declared ports, and they have no outbound network and are reachable by no other run.</dd>
+
+        <dt>Secret</dt>
+        <dd>The per-run <code>run-env</code> Secret: gateway URL, proxy id, model name, challenge prompt/context, target host/port, egress-proxy URL. It never contains the user's real API key or the Netra key.</dd>
+
+        <dt>NetworkPolicy</dt>
+        <dd>Locks down the run namespace: the agent accepts connections only from the worker, and can reach only the gateway, collector, egress-proxy and its own targets; target Pods accept traffic only from the agent and have all egress denied.</dd>
+
+        <dt>Postgres</dt>
+        <dd>The source of truth: users, model connections, models, benchmark versions + challenges, run requests, runs, and the audit log. State survives restarts.</dd>
+
+        <dt>Redis</dt>
+        <dd>Holds the BullMQ job queues and short-lived runtime data (proxy ids, egress mapping). Not a source of truth.</dd>
+
+        <dt>otel-collector</dt>
+        <dd>Relays agent trace spans to Netra so runs are observable, without giving agents the Netra key.</dd>
+
+        <dt>Git repo</dt>
+        <dd>A benchmark's source: <code>benchmark.yaml</code>, challenges, the pi extension, Dockerfile(s) and CI. Registered by URL; cloned by the worker at load time.</dd>
+
+        <dt>GHCR</dt>
+        <dd>Where the agent base image and each benchmark/target image live. Images are tagged with the commit SHA and pinned by digest at load time.</dd>
+
+        <dt>AWS Secrets Manager</dt>
+        <dd>Holds the master encryption key the backend and gateway use to encrypt/decrypt stored API keys.</dd>
+
+        <dt>LLM provider</dt>
+        <dd>KV LiteLLM (default) or a custom OpenAI/Anthropic-compatible endpoint the user supplied. Reached only by the gateway, with the user's real key.</dd>
+
+        <dt>Allowlisted sites</dt>
+        <dd>Websites agent tools may reach, if the benchmark declares them in <code>egress.domains</code>. Default: none.</dd>
+
+        <dt>Netra</dt>
+        <dd>External observability backend that receives the run's trace spans from the collector.</dd>
+      </dl>
+    </section>
+
+    <section class="section">
+      <h2>Main flows</h2>
+
+      <h3>Register a benchmark (admin only)</h3>
+      <ol>
+        <li>Admin sends <code>POST /benchmarks { gitUrl, ref }</code>.</li>
+        <li>The api records a benchmark row in status <code>loading</code> and enqueues a load job.</li>
+        <li>The worker shallow-clones the ref, validates <code>benchmark.yaml</code> and every challenge spec.</li>
+        <li>It resolves the agent image and each target image <code>image:&lt;commit sha&gt;</code> to a digest in GHCR; missing image → load fails with a clear message.</li>
+        <li>It upserts the benchmark version and its challenges in Postgres and marks it <code>ready</code>. Re-registering a new ref/commit creates a new version; old runs keep their pinned version.</li>
+      </ol>
+
+      <h3>Start a run (user)</h3>
+      <ol>
+        <li>User sends <code>POST /runs { modelId, benchmarkId, challengeKeys }</code>. The api checks the model belongs to the caller and the benchmark is ready, records a <code>run_requests</code> row and one <code>runs</code> row per challenge (<code>queued</code>), then enqueues a BullMQ job per run.</li>
+        <li>A worker takes the job, marks the run <code>starting</code>, creates namespace <code>run-&lt;id&gt;</code> + NetworkPolicies, starts any declared target Pods/Services and waits for readiness, injects target hosts + proxy id into the Secret, writes the proxy id to Redis, and creates the Job from <code>image@digest</code>.</li>
+        <li>The worker waits for the agent Pod to be ready, calls its <code>POST /run</code> with the prompt, marks the run <code>running</code>, and polls <code>GET /state</code> every 2s (checking cancel/timeout).</li>
+        <li>Model calls go to the gateway with the proxy id (never a real key); tool egress goes through egress-proxy; traces go to the collector.</li>
+        <li>On <code>done</code> the worker fetches <code>GET /result</code>, validates and stores it in Postgres, marks the run <code>done</code>; on error/timeout/cancel it records that instead.</li>
+        <li>In a <code>finally</code> it deletes the proxy id, gives the agent time to flush traces (SIGTERM grace), and deletes the namespace — removing the agent Job and every target Pod/Service.</li>
+      </ol>
+
+      <h3>Cancel a run</h3>
+      <p>Owner or admin calls <code>POST /runs/:id/cancel</code>, which sets <code>cancel_requested</code>. The worker notices on its next poll, deletes the namespace, and records <code>cancelled</code>. Queued runs are removed from BullMQ directly.</p>
+
+      <h3>Model call through the gateway</h3>
+      <p>Agent → gateway with proxy id → gateway looks it up and rejects unknown/expired/not-running → loads and decrypts the user's connection from Postgres → checks the target host → forwards with the real key and streams the response back. The real key never reaches the agent.</p>
+    </section>
+
+    <section class="section">
+      <h2>Roles and permissions</h2>
+      <p>Two roles (Google sign-in restricted to <code>@keyvalue.systems</code>): <strong>user</strong> and <strong>admin</strong>.</p>
+      <table>
+        <tr><th>Action</th><th>User</th><th>Admin</th></tr>
+        <tr><td>Start a run</td><td>Own models</td><td>Own models</td></tr>
+        <tr><td>See runs</td><td>Own, with a toggle to all</td><td>All</td></tr>
+        <tr><td>Cancel a run</td><td>Own</td><td>Any</td></tr>
+        <tr><td>Manage connections and models</td><td>Own</td><td>None (by design)</td></tr>
+        <tr><td>Register benchmarks, manage users, view audit log</td><td>No</td><td>Yes</td></tr>
+      </table>
+      <p>Permissions are enforced by the backend service layer; the UI only hides what a role cannot do.</p>
+    </section>
+
+    <section class="section">
+      <h2>Benchmark anatomy (what a benchmark repo contains)</h2>
+      <p>A benchmark is a git repository; nothing about a benchmark lives in the harness repo. Only <code>benchmark.yaml</code> and <code>challenges/*/challenge.yaml</code> are read by the platform.</p>
+      <ul>
+        <li><code>benchmark.yaml</code>: <code>apiVersion: harness/v1</code>, <code>name</code>, <code>title</code>, <code>description</code>, <code>image</code> (agent image repo), <code>concurrency</code>, <code>timeoutSeconds</code>, <code>resources</code>, <code>egress.domains</code> / <code>egress.hosts</code>, optional <code>targets</code> (per-run service images with port/readiness/env/resources), <code>sandbox</code> (readOnlyPaths, env, unshareNet), and <code>result.kind</code> (<code>flag</code>, <code>score</code>, <code>custom</code>).</li>
+        <li><code>challenges/&lt;id&gt;/challenge.yaml</code>: <code>id</code>, <code>title</code>, <code>prompt</code> (or <code>promptFile</code>), <code>tags</code>, and arbitrary JSON <code>context</code> handed to the extension at start.</li>
+        <li><code>extension/</code>: pi extension(s) that the base agent loads.</li>
+        <li><code>Dockerfile</code>: <code>FROM</code> the base agent image, adding the extension and challenge assets.</li>
+        <li><code>targets/</code>: optional build sources for the target images declared in <code>benchmark.yaml</code>.</li>
+        <li>CI workflow: builds the image(s), tags with the commit SHA, pushes to GHCR (template shipped in <code>docs/</code>).</li>
+      </ul>
+      <p>The agent image must keep the base entrypoint (agent protocol on <code>:8080</code>) and expose model-facing tools only through the base sandboxed shell.</p>
+    </section>
+
+    <section class="section">
+      <h2>Data model at a glance</h2>
+      <table>
+        <tr><th>Store</th><th>Holds</th></tr>
+        <tr><td>Postgres · users</td><td>Email, name, role (<code>user</code>/<code>admin</code>), last login (better-auth user table extended).</td></tr>
+        <tr><td>Postgres · connections</td><td>Per-user model connection: <code>litellm</code> or <code>custom</code>, base URL, API style, encrypted key, key version.</td></tr>
+        <tr><td>Postgres · models</td><td>Belongs to a connection and an owner: provider model id, thinking level, archived flag.</td></tr>
+        <tr><td>Postgres · benchmarks / challenge versions</td><td>Registered repo URL, ref, commit SHA, image digest, parsed spec; challenges per version. Old versions retained.</td></tr>
+        <tr><td>Postgres · run_requests</td><td>One row per start: run id, user, model, benchmark, challenges, time.</td></tr>
+        <tr><td>Postgres · runs</td><td>Per-run result: run id, model id + model-name snapshot, status, result JSON, error, trace id.</td></tr>
+        <tr><td>Postgres · audit_log</td><td>Who did what and when (model, connection, key, benchmark, run actions; never key material).</td></tr>
+        <tr><td>Redis</td><td>BullMQ queues (<code>load</code>, per-benchmark <code>run:&lt;name&gt;</code>), temporary proxy ids, egress pod-IP mapping.</td></tr>
+      </table>
+    </section>
+
+    <section class="section">
+      <h2>Security model</h2>
+      <ul>
+        <li><strong>Keys at rest:</strong> AES-256-GCM; the master key comes from AWS Secrets Manager, held in memory by the backend and gateway. Keys are write-only — never returned or logged.</li>
+        <li><strong>Agents never hold keys:</strong> the Pod gets a revocable per-job proxy id and the gateway URL. The gateway holds plaintext only long enough to forward a request.</li>
+        <li><strong>Network isolation:</strong> every run has its own namespace with NetworkPolicies. The agent accepts traffic only from the worker and reaches only the gateway, collector, egress-proxy, its own targets, and any spec allowlist. Targets accept traffic only from the agent and have egress denied. Postgres and Redis are unreachable from run Pods.</li>
+        <li><strong>Internet egress:</strong> agent tools reach the internet only through the egress-proxy, which enforces the benchmark's domain allowlist, resolves names itself, and applies the private-address (metadata/link-local) check; no DNS egress from run Pods.</li>
+        <li><strong>Tool sandbox:</strong> the model's shell commands run in a bubblewrap sandbox with a cleared environment, read-only root, private <code>/proc</code>, and a single writable <code>/work</code>. The agent host's env, code and extensions are hidden from the model.</li>
+        <li><strong>Pod hardening:</strong> restricted Pod Security (non-root, no privilege escalation, dropped capabilities, no service-account token), CPU/memory limits, and a namespace ResourceQuota.</li>
+        <li><strong>Supply chain:</strong> images are pinned by digest at load time; a benchmark's image can only change by registering a new version.</li>
+        <li><strong>Auth:</strong> Google sign-in restricted to <code>@keyvalue.systems</code> (hint plus server-side domain check); sessions in Postgres; roles checked in the service layer; rate limiting on auth and model/connection endpoints.</li>
+        <li><strong>Audit:</strong> model, connection, key, benchmark and run activity recorded without key material.</li>
+      </ul>
+    </section>
+
+    <section class="section">
+      <h2>Images and release pipeline</h2>
+      <ul>
+        <li>This repo's CI builds and publishes the base agent image (<code>ghcr.io/&lt;org&gt;/bench-agent-base:&lt;sha&gt;</code>) and the backend, gateway and frontend images.</li>
+        <li>Each benchmark repo has a CI workflow that builds <code>FROM</code> the base agent image (plus any targets), tags with the commit SHA, and pushes to GHCR.</li>
+        <li>k3s pulls from GHCR; credentials for private images live in <code>/etc/rancher/k3s/registries.yaml</code>.</li>
+        <li>The platform never builds images — it only pulls pinned digests.</li>
+      </ul>
+    </section>
+
+    <section class="section">
+      <h2>Local development</h2>
+      <ul>
+        <li><code>k3d</code> runs the cluster pieces; a root <code>Tiltfile</code> drives the inner loop for the long-lived harness services (api, worker, gateway, frontend, egress-proxy, otel-collector, Postgres, Redis) — rebuilding into k3d and live-reloading on change, with port-forwards.</li>
+        <li>Tilt does <strong>not</strong> manage per-run namespaces, Jobs or target Pods — the worker creates those dynamically.</li>
+        <li>A dummy benchmark image that solves a trivial challenge exercises the run path without spending model credits; a fake OpenAI-compatible server stands in for a provider behind the gateway.</li>
+      </ul>
+    </section>
+
+    <section class="section">
+      <h2>Rollout phases (from the platform plan)</h2>
+      <ol>
+        <li>Postgres foundation, network separation, Slack bot read path.</li>
+        <li>Login, users, run ownership, UI changes.</li>
+        <li>Connections, encrypted keys, LiteLLM and custom flows.</li>
+        <li>LLM gateway: proxy ids, streaming for both API styles, host check, tests.</li>
+        <li>Audit log, rate limiting, Redis expiry.</li>
+      </ol>
+    </section>
+  </main>
+
+  <script type="module">
+    import mermaid from 'https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs';
+
+    mermaid.initialize({ startOnLoad: false, theme: 'neutral', securityLevel: 'strict' });
+    await mermaid.run({ querySelector: '.mermaid' });
+
+    const container = document.querySelector('.diagram');
+    const svg = container.querySelector('svg');
+
+    const vb = svg.viewBox.baseVal;
+    const W = (vb && vb.width) ? vb.width : svg.getBBox().width;
+    const H = (vb && vb.height) ? vb.height : svg.getBBox().height;
+
+    svg.removeAttribute('width');
+    svg.removeAttribute('height');
+    svg.style.width = W + 'px';
+    svg.style.height = H + 'px';
+
+    const state = { scale: 1, tx: 0, ty: 0 };
+
+    function apply() {
+      svg.style.transform = `translate(${state.tx}px, ${state.ty}px) scale(${state.scale})`;
+    }
+
+    function fit() {
+      const cw = container.clientWidth;
+      const ch = container.clientHeight;
+      const pad = 24;
+      state.scale = Math.min((cw - pad) / W, (ch - pad) / H);
+      state.tx = (cw - W * state.scale) / 2;
+      state.ty = (ch - H * state.scale) / 2;
+      apply();
+    }
+
+    function zoomAt(factor, cx, cy) {
+      const newScale = state.scale * factor;
+      const k = newScale / state.scale;
+      state.tx = cx - (cx - state.tx) * k;
+      state.ty = cy - (cy - state.ty) * k;
+      state.scale = newScale;
+      apply();
+    }
+
+    function zoomCentered(factor) {
+      const cw = container.clientWidth;
+      const ch = container.clientHeight;
+      zoomAt(factor, cw / 2, ch / 2);
+    }
+
+    fit();
+
+    container.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      const rect = container.getBoundingClientRect();
+      const mx = e.clientX - rect.left;
+      const my = e.clientY - rect.top;
+      zoomAt(e.deltaY < 0 ? 1.1 : 1 / 1.1, mx, my);
+    }, { passive: false });
+
+    let dragging = false;
+    let lastX = 0;
+    let lastY = 0;
+
+    container.addEventListener('mousedown', (e) => {
+      dragging = true;
+      lastX = e.clientX;
+      lastY = e.clientY;
+    });
+    window.addEventListener('mousemove', (e) => {
+      if (!dragging) return;
+      state.tx += e.clientX - lastX;
+      state.ty += e.clientY - lastY;
+      lastX = e.clientX;
+      lastY = e.clientY;
+      apply();
+    });
+    window.addEventListener('mouseup', () => { dragging = false; });
+
+    document.getElementById('zoom-in').addEventListener('click', () => zoomCentered(1.2));
+    document.getElementById('zoom-out').addEventListener('click', () => zoomCentered(1 / 1.2));
+    document.getElementById('fit').addEventListener('click', fit);
+    document.getElementById('reset').addEventListener('click', fit);
+
+    window.addEventListener('resize', fit);
+  </script>
+</body>
+</html>
