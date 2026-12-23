@@ -150,14 +150,14 @@ flowchart TB
     api["api (backend web server)<br/>handles sign-in and all requests,<br/>checks permissions, queues work"]
     worker["worker (background job runner)<br/>phase 1: same program as api;<br/>1. loads benchmark repos from git<br/>2. for each run: creates the k8s Job<br/>+ any target services, starts it,<br/>watches progress, saves the result,<br/>then cleans up"]
     gw["gateway<br/>the only path from a running agent to an LLM;<br/>uses the user's stored key on the agent's behalf,<br/>bound to the run's model, chat endpoint and call cap"]
-    otel["otel-collector (phase 2)<br/>relays agent trace spans to Netra"]
+    otel["otel-collector<br/>relays agent trace spans to Netra"]
     px["egress-proxy (phase 2)<br/>the only internet route for agent tools;<br/>allows only approved domains"]
     pg[("Postgres<br/>the source of truth: users, benchmarks,<br/>connections, models, runs, audit log")]
     rd[("Redis<br/>job queues (BullMQ)<br/>+ temporary proxy ids")]
   end
 
   subgraph R["namespace: run-id (one fresh namespace per run)"]
-    np["NetworkPolicies<br/>worker may connect; agent may reach only<br/>gateway and its targets (phase 2 adds egress-proxy, collector)"]
+    np["NetworkPolicies<br/>worker may connect; agent may reach only<br/>gateway, collector and its targets (phase 2 adds egress-proxy)"]
     sec["Secret<br/>config handed to the agent:<br/>gateway URL, proxy id, challenge details,<br/>target hosts — never the real API key"]
     agent["agent Pod<br/>where the model actually runs:<br/>pi agent host + sandbox + benchmark code"]
     tgt["target Pods + Services<br/>per-run helper services the benchmark<br/>declares (reachable only by the agent)"]
@@ -228,10 +228,10 @@ flowchart TB
         <dd>Optional per-run helper services a benchmark declares in <code>benchmark.yaml</code> (for example a vulnerable service the agent must attack). The worker starts them fresh for every run, the agent can reach them on their declared ports, and they have no outbound network and are reachable by no other run.</dd>
 
         <dt>Secret</dt>
-        <dd>The per-run <code>run-env</code> Secret: gateway URL, proxy id, model config (name, API type, thinking level, price, context window, max output), challenge prompt/context, target host/port (phase 2: egress-proxy URL and OTLP endpoint). It never contains the user's real API key, the Netra key, or the expected answer.</dd>
+        <dd>The per-run <code>run-env</code> Secret: gateway URL, proxy id, model config (name, API type, thinking level, price, context window, max output), challenge prompt/context, target host/port, OTLP endpoint (phase 2: egress-proxy URL). It never contains the user's real API key, the Netra key, or the expected answer.</dd>
 
         <dt>NetworkPolicy</dt>
-        <dd>Locks down the run namespace: the agent accepts connections only from the worker, and can reach only the gateway and its own targets (phase 2 adds the collector and egress-proxy); target Pods accept traffic only from the agent and have all egress denied.</dd>
+        <dd>Locks down the run namespace: the agent accepts connections only from the worker, and can reach only the gateway, collector and its own targets (phase 2 adds the egress-proxy); target Pods accept traffic only from the agent and have all egress denied.</dd>
 
         <dt>Postgres</dt>
         <dd>The source of truth: users, model connections, models, benchmark versions + challenges, run requests, runs, and the audit log. State survives restarts.</dd>
@@ -239,8 +239,8 @@ flowchart TB
         <dt>Redis</dt>
         <dd>Holds the BullMQ job queues and short-lived runtime data (proxy ids). Not a source of truth. (Phase 2 adds the egress mapping.)</dd>
 
-        <dt>otel-collector (phase 2)</dt>
-        <dd>Relays agent trace spans to Netra so runs are observable, without giving agents the Netra key. No spans or trace links in the first release.</dd>
+        <dt>otel-collector</dt>
+        <dd>Relays agent trace spans to Netra so runs are observable, without giving agents the Netra key. Run detail links to the trace in Netra; the UI waterfall chart is deferred.</dd>
 
         <dt>Git repo</dt>
         <dd>A benchmark's source: <code>benchmark.yaml</code>, challenges, the pi extension, Dockerfile(s) and CI. Registered by URL; cloned by the worker at load time.</dd>
@@ -329,7 +329,7 @@ flowchart TB
         <tr><td>Postgres · models</td><td>Belongs to a connection and an owner: provider model id, thinking level, price (input/output/cache), context window, max output, archived flag.</td></tr>
         <tr><td>Postgres · benchmarks / challenge versions</td><td>Registered repo URL, ref, commit SHA, image digest, parsed spec; challenges per version including the expected <code>answer</code> (never returned by the API or sent to the agent). Old versions retained.</td></tr>
         <tr><td>Postgres · run_requests</td><td>One row per start: request id (unique idempotency key), user, model, benchmark, challenges, time.</td></tr>
-        <tr><td>Postgres · runs</td><td>Per-run result: run id, model id + model-name snapshot + settings snapshot (API type, base URL, price, limits, thinking level), status, result JSON, error, turns, duration, input/output tokens, cost, trace id (phase 2).</td></tr>
+        <tr><td>Postgres · runs</td><td>Per-run result: run id, model id + model-name snapshot + settings snapshot (API type, base URL, price, limits, thinking level), status, result JSON, error, turns, duration, input/output tokens, cost, trace id.</td></tr>
         <tr><td>Postgres · audit_log</td><td>Who did what and when (model, connection, key, benchmark, run actions; never key material).</td></tr>
         <tr><td>Redis</td><td>BullMQ queues (<code>load</code>, per-benchmark <code>run:&lt;name&gt;</code>, job id = run id), temporary proxy ids and call counters. (Phase 2 adds the egress pod-IP mapping.)</td></tr>
       </table>
@@ -340,7 +340,7 @@ flowchart TB
       <ul>
         <li><strong>Keys at rest:</strong> AES-256-GCM; the master key comes from AWS Secrets Manager, held in memory by the backend and gateway. Keys are write-only — never returned or logged.</li>
         <li><strong>Agents never hold keys:</strong> the Pod gets a revocable per-job proxy id and the gateway URL. The gateway holds plaintext only long enough to forward a request.</li>
-        <li><strong>Network isolation:</strong> every run has its own namespace with NetworkPolicies. The agent accepts traffic only from the worker and reaches only the gateway, its own targets, and any spec allowlist (phase 2 adds the collector and egress-proxy). Targets accept traffic only from the agent and have egress denied. Postgres and Redis are unreachable from run Pods.</li>
+        <li><strong>Network isolation:</strong> every run has its own namespace with NetworkPolicies. The agent accepts traffic only from the worker and reaches only the gateway, collector, its own targets, and any spec allowlist (phase 2 adds egress-proxy). Targets accept traffic only from the agent and have egress denied. Postgres and Redis are unreachable from run Pods.</li>
         <li><strong>Internet egress (phase 2):</strong> agent tools reach the internet only through the egress-proxy, which enforces the benchmark's domain allowlist, resolves names itself, and applies the private-address (metadata/link-local) check; no DNS egress from run Pods. First release benchmarks declare no domains.</li>
         <li><strong>Tool sandbox:</strong> the model's shell and built-in file tools (<code>read</code>/<code>write</code>/<code>edit</code>) run in a bubblewrap sandbox or are disabled, with an explicit tool allowlist, a cleared environment, read-only root, private <code>/proc</code>, and a single writable <code>/work</code>. The agent host's env, code and extensions are hidden from the model.</li>
         <li><strong>Proxy id scope:</strong> bound to the run's model name and exact API type; only the matching chat endpoint is allowed, the request <code>model</code> must match, and a per-run call cap applies.</li>
@@ -365,7 +365,7 @@ flowchart TB
     <section class="section">
       <h2>Local development</h2>
       <ul>
-        <li><code>k3d</code> runs the cluster pieces; a root <code>Tiltfile</code> drives the inner loop for the long-lived harness services (api+worker as one process, gateway, frontend, Postgres, Redis) — rebuilding into k3d and live-reloading on change, with port-forwards. Phase 2 adds egress-proxy and otel-collector.</li>
+        <li><code>k3d</code> runs the cluster pieces; a root <code>Tiltfile</code> drives the inner loop for the long-lived harness services (api+worker as one process, gateway, frontend, otel-collector, Postgres, Redis) — rebuilding into k3d and live-reloading on change, with port-forwards. Phase 2 adds egress-proxy.</li>
         <li>Tilt does <strong>not</strong> manage per-run namespaces, Jobs or target Pods — the worker creates those dynamically.</li>
         <li>A dummy benchmark image that solves a trivial challenge exercises the run path without spending model credits; a fake OpenAI-compatible server stands in for a provider behind the gateway.</li>
       </ul>
@@ -379,7 +379,7 @@ flowchart TB
         <li><strong>Benchmark loading:</strong> register a repo by URL, load and validate the spec, resolve GHCR digests, list benchmarks and challenges (answers stay in Postgres only). <em>Demo: an admin registers a real benchmark repo and sees it ready.</em></li>
         <li><strong>Run path:</strong> per-run namespace and Job, targets, sandbox for all model tools, proxy id with model/endpoint/call-cap checks, worker compares the submitted answer, usage saved. <em>Demo: a dummy benchmark image completes a run; the sandbox escape test fails as expected.</em></li>
         <li><strong>Runs UX, comparison and operations:</strong> My/All runs, redacted run detail, cancel single/batch, idempotent start, comparison table with drill-down, audit log, rate limits, stuck-run sweep and crash recovery. <em>Demo: start, cancel and compare two models; audit entries visible.</em></li>
-        <li><strong>Phase 2 (deferred):</strong> egress proxy, trace collector and trace links, separate api/worker Deployments, agent bridge, Postgres backups and restore drill.</li>
+        <li><strong>Phase 2 (deferred):</strong> egress proxy, trace waterfall chart, separate api/worker Deployments, agent bridge, Postgres backups and restore drill.</li>
       </ol>
     </section>
   </main>

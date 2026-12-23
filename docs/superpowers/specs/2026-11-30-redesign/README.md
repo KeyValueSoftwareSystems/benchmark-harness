@@ -44,14 +44,15 @@ What must work in the first release (phase 1):
 - Admin registers an existing benchmark repo by URL; the worker loads and validates it and pins image digests.
 - Start a run (model + challenges) idempotently, cancel one run or a whole batch, and see progress and results.
 - Runs execute as restricted Kubernetes Jobs in per-run namespaces with the bubblewrap sandbox and tool allowlist; a proxy id permits only the run's model, its chat endpoint, and a per-run call cap; the worker compares the submitted answer against the answer stored in Postgres.
-- Runs record turns, token counts and cost. All signed-in users see run summaries; the flag and error text are visible to the owner and admins (the trace link arrives with the phase 2 collector).
+- Runs record turns, token counts and cost. All signed-in users see run summaries; the flag, error text and trace link are visible to the owner and admins.
+- Runs export spans through the in-cluster `otel-collector` to Netra; run detail links to the trace in Netra (no waterfall chart).
 - A comparison table (models × benchmarks: pass rate, average cost, average duration, drill-down to each challenge) — a single query over `runs`, no separate reports service.
 - Audit log and rate limits.
 
 Deferred to phase 2 (later):
 
 - **Egress proxy** (`egress-proxy/`): first release runs benchmarks with no internet (`egress.domains` must be empty; raw TCP `egress.hosts` still works through NetworkPolicy). Needed only when a benchmark's tools need internet access, so it can wait.
-- **Trace collector** (`otel-collector/`) and Netra trace links: no span export in the first release.
+- **Trace waterfall chart** in the UI: run detail keeps a link to the trace in Netra; add the chart later if people ask for it.
 - **Separate API and worker processes**: phase 1 runs the API and the BullMQ processors as one program in one Deployment. Splitting into two Deployments (and giving the API no Kubernetes RBAC) is a later step.
 - **Agent bridge** (`createAgent`) in the frontend: using ui-sdk components keeps it easy to add later.
 - **Postgres backups** and a restore drill.
@@ -104,13 +105,13 @@ Decided by you after the reviewer pass: **tool traffic to the internet goes thro
 
 Decided by you after the reviewer pass: **a tool sandbox (bubblewrap) is required** because some models explore more files than they should; it also hides secrets and answer material from the model. See `specs/runtime.md`.
 
-Added after the reviewer pass (my calls): `agent/` is copy-and-adapt from `main` with the pi version pinned from `main`'s lockfile; a defined result envelope; a Netra OTLP relay (`otel-collector`) in the cluster instead of per-run Netra keys (phase 2; no spans or trace links in the first release); plain `http://` allowed only for the configured KV LiteLLM origin; re-registering a known commit is idempotent; the backend decrypts keys for model listing through the shared host check; RBAC list extended; phase 1 runs the API and worker as one program in one Deployment.
+Added after the reviewer pass (my calls): `agent/` is copy-and-adapt from `main` with the pi version pinned from `main`'s lockfile; a defined result envelope; a Netra OTLP relay (`otel-collector`) in the cluster instead of per-run Netra keys (stays in the first release); plain `http://` allowed only for the configured KV LiteLLM origin; re-registering a known commit is idempotent; the backend decrypts keys for model listing through the shared host check; RBAC list extended; phase 1 runs the API and worker as one program in one Deployment.
 
 ## Open questions
 
 0. **Needed from you before a plan:** (a) how the backend and gateway authenticate to AWS Secrets Manager from the k3s node (instance profile, static IAM key in a Secret, or OIDC), and whether the node is on AWS; (b) the public hostname, TLS termination (Traefik plus cert-manager?) and whether the cluster is reachable outside the company network, because Google OAuth redirect URLs and cookie settings depend on them.
-00. **Sandbox feasibility on the node:** the exact seccomp/user-namespace setup for bubblewrap under the `restricted` Pod Security profile, and how pi lets an extension override or disable its built-in tools (`read`, `write`, `edit` as well as `shell`). Both to verify early in the build. The `otel-collector` question is settled: deferred to phase 2.
-1. **ui-sdk (resolved, to confirm):** read from the project's `ui-sdk` skill. It is a headless behaviour library with Svelte support, so it fits SvelteKit; [frontend.md](frontend.md) now has a "Using ui-sdk" section. Still to verify once the packages are installed: the `@ui-sdk/svelte` docs' current guidance on SvelteKit with `ssr = false`. The trace Waterfall is out of the first release.
+00. **Sandbox feasibility on the node:** the exact seccomp/user-namespace setup for bubblewrap under the `restricted` Pod Security profile, and how pi lets an extension override or disable its built-in tools (`read`, `write`, `edit` as well as `shell`). Both to verify early in the build. The `otel-collector` stays in the first release; only the UI waterfall chart is deferred.
+1. **ui-sdk (resolved, to confirm):** read from the project's `ui-sdk` skill. It is a headless behaviour library with Svelte support, so it fits SvelteKit; [frontend.md](frontend.md) now has a "Using ui-sdk" section. Still to verify once the packages are installed: the `@ui-sdk/svelte` docs' current guidance on SvelteKit with `ssr = false`. The trace waterfall chart is out of the first release (run detail links to Netra instead).
 2. Which domains and raw targets do the first real benchmarks need? (Mechanism is decided: `egress.domains` through the proxy in phase 2, `egress.hosts` through NetworkPolicy now; default is none.)
 3. KV LiteLLM base URL, and whether `/v1/models` works with a user's virtual key.
 4. Can one user hold several LiteLLM keys?

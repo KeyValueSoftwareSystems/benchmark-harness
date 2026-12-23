@@ -76,4 +76,4 @@ Per-user limits on `/connections`, `/models` and `POST /runs`; per-IP on `/api/a
 - Connection delete is a soft delete that wipes the key so a user can always remove a leaked or unwanted key; the row stays for history, and new runs on its models are rejected.
 - `POST /runs` is idempotent on `requestId` (from the frontend, which also disables the button while a start is in flight).
 - `GET /compare` is a single query over `runs` owned by the backend (no separate reports service in the first release); the UI drill-down links to `GET /runs` with the same filters.
-- There is no `/register` endpoint and no agent-facing API on the backend; see [runtime.md](runtime.md). Trace links are absent in the first release (phase 2).
+- There is no `/register` endpoint and no agent-facing API on the backend; see [runtime.md](runtime.md). Trace links are included (owner/admin); the UI waterfall chart is deferred.

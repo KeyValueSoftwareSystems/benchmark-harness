@@ -31,7 +31,7 @@ Screens map onto components (builder confirms against the installed docs):
 | API key and URL fields | Field + `PasswordInput` / `Input` |
 | Runs and benchmarks tables | plain table markup with Pagination |
 | My runs / All runs | Segmented Control (or Tabs) |
-| Run trace timing | No chart in phase 1: a link to the trace in Netra once the collector lands (phase 2) |
+| Run trace timing | No waterfall chart in the first release: run detail links to the trace in Netra |
 | Feedback after actions | Toast |
 | Sign-out, user menu | Menu |
 | Progress of a run | Progress |
@@ -76,7 +76,7 @@ List of loaded benchmarks (name, version/commit, challenge count, status). Detai
 **Start a run** (dialog or page): choose one of your models, choose challenges (a checklist with "all"), confirm. Shows the number of runs that will be queued. Disabled with an explanation if the user has no model. The frontend generates a `requestId` once per dialog and sends it with `POST /runs`; the confirm button is disabled while the request is in flight, and a retry after a slow response reuses the same `requestId` so no second batch starts.
 
 ### Runs
-Table of runs: benchmark/challenge, model, status, **Triggered by**, started, duration. Filter: **My runs / All runs** (users default to mine; the toggle is available to everyone for visibility, per the platform plan: users see their own by default and admins see all). Cancel is shown only on runs the user owns (admins: any). Run detail: status timeline, result (e.g. flag found / score), turns, tokens, cost and duration, and the model-name snapshot. The flag, error text, trace link (phase 2) and details are shown to the owner and admins only; other users see the summary (who, model, challenge, status, score, duration). A **Cancel all** action on a request cancels every unfinished run in it (`POST /run-requests/:id/cancel`).
+Table of runs: benchmark/challenge, model, status, **Triggered by**, started, duration. Filter: **My runs / All runs** (users default to mine; the toggle is available to everyone for visibility, per the platform plan: users see their own by default and admins see all). Cancel is shown only on runs the user owns (admins: any). Run detail: status timeline, result (e.g. flag found / score), turns, tokens, cost and duration, and the model-name snapshot. The flag, error text, trace link and details are shown to the owner and admins only; other users see the summary (who, model, challenge, status, score, duration). A **Cancel all** action on a request cancels every unfinished run in it (`POST /run-requests/:id/cancel`).
 
 ### Compare
 One table of models × benchmarks from `GET /compare`: run count, pass rate, average cost and average duration, with a drill-down per challenge (pass rate, average cost, average duration) linking to the filtered runs list. This is the first-release replacement for the old reports page.
@@ -119,4 +119,4 @@ Every list has an empty state that says what to do next (no benchmarks yet; no m
 
 ## Left to the builder
 
-Component choices from ui-sdk; table and filter behaviour; polling cadence; a11y; the nginx config. Phase 2: agent bridge, trace link, comparison chart.
+Component choices from ui-sdk; table and filter behaviour; polling cadence; a11y; the nginx config. Phase 2: agent bridge and the trace waterfall chart.

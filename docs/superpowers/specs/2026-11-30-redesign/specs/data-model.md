@@ -134,7 +134,7 @@ One per "start": `id`, `user_id`, `model_id`, `benchmark_id`, `challenge_keys te
 | cancel_requested | boolean |
 | result | jsonb, nullable (`{success, flag?, score?, details?, turns, durationMs, inputTokens, outputTokens, costUsd}`) |
 | error | text, nullable |
-| trace_url | nullable (phase 2; null in first release) |
+| trace_url | nullable (Netra; built from `traceId` when the run finishes) |
 | turns | int, nullable until done |
 | duration_ms | int, model time from `running` to finish |
 | input_tokens, output_tokens | int |

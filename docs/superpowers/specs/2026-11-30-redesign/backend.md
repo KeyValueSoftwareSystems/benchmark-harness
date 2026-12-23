@@ -78,7 +78,7 @@ Implemented in the service layer, called by the processor. States: `queued → s
 
 ## Configuration
 
-Env vars, validated at start: `DATABASE_URL`, `REDIS_URL`, `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, `GOOGLE_CLIENT_ID/SECRET`, `ALLOWED_EMAIL_DOMAIN` (default `keyvalue.systems`), `ADMIN_EMAILS`, `AWS_REGION` and the Secrets Manager secret id for the master key, `GATEWAY_URL`, `RUN_NAMESPACE_PREFIX`, `GIT_TOKEN` (Secret), `NETRA_*` passthrough to agents. Secrets arrive as mounted Secrets, never in logs.
+Env vars, validated at start: `DATABASE_URL`, `REDIS_URL`, `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, `GOOGLE_CLIENT_ID/SECRET`, `ALLOWED_EMAIL_DOMAIN` (default `keyvalue.systems`), `ADMIN_EMAILS`, `AWS_REGION` and the Secrets Manager secret id for the master key, `GATEWAY_URL`, `RUN_NAMESPACE_PREFIX`, `GIT_TOKEN` (Secret), `NETRA_TRACE_BASE_URL` (for building run trace links; the Netra key lives in the collector's Secret). Secrets arrive as mounted Secrets, never in logs.
 
 ## Errors and logging
 
