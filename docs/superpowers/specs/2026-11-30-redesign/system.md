@@ -11,7 +11,7 @@
 | agent (base image) | `agent/` | image on GHCR | pi agent host + HTTP protocol; extended by benchmark repos |
 | benchmark images | external repos | images on GHCR | `FROM` the base image plus the benchmark's extension and assets |
 | otel-collector | `deploy/` | Deployment | receives agents' OTLP spans in-cluster and forwards them to Netra; holds the Netra key so agents never do |
-| egress-proxy | `egress-proxy/` | Deployment (phase 2) | the only route from agent tools to the internet: HTTP(S) forward proxy enforcing a per-run domain allowlist |
+| egress-proxy | `egress-proxy/` | Deployment | the only route from agent tools to the internet: HTTP(S) forward proxy enforcing a per-run domain allowlist |
 | Postgres | `deploy/` | StatefulSet | users, benchmarks, connections, models, runs, audit |
 | Redis | `deploy/` | StatefulSet | BullMQ queues, proxy ids |
 | k3s | host | single node | schedules everything above and the runs |
@@ -30,7 +30,7 @@ flowchart LR
     worker["worker (same program as api in phase 1)"]
     gw[gateway]
     otel[otel-collector]
-    px["egress-proxy (phase 2)"]
+    px[egress-proxy]
     pg[(Postgres)]
     rd[(Redis)]
   end
@@ -65,7 +65,7 @@ flowchart LR
 
 ## Cluster layout
 
-- Namespace `harness`: api, worker (same Deployment in phase 1), gateway, frontend, otel-collector, Postgres, Redis, RBAC for the worker. Egress-proxy arrives in phase 2.
+- Namespace `harness`: api, worker (same Deployment in phase 1), gateway, frontend, otel-collector, egress-proxy, Postgres, Redis, RBAC for the worker.
 - One namespace `run-<runId>` per run, holding the agent Job, any target Pods/Services declared in `benchmark.yaml`, a Secret with the run's env, and the NetworkPolicies. Deleting the namespace is the whole cleanup.
 - Worker ServiceAccount: create/get/watch/patch/delete Namespaces (patch for the Pod Security labels), and Jobs, Secrets, NetworkPolicies, ResourceQuotas, Pods (read, and logs) in the run namespaces. The authoritative list is whatever `runtime.md` creates; extend this if it grows. Nothing cluster-wide beyond namespace management. In phase 1 the combined api+worker Deployment runs under this ServiceAccount; once split in phase 2 the api gets its own ServiceAccount with no Kubernetes permissions.
 - Manifests live in `deploy/` (Kustomize base plus a local overlay). Local dev runs on k3d and is driven by a root `Tiltfile` for the long-lived harness services (see `specs/runtime.md`); per-run namespaces, Jobs and target Pods are created by the worker, not Tilt.
@@ -164,10 +164,10 @@ The agent's model config (`models.json`) points at the gateway with the proxy id
 ## Security model
 
 - **Keys:** AES-256-GCM at rest; the master key comes from AWS Secrets Manager (fetched at start by the backend and gateway, held in memory). Keys are write-only through the API. Plaintext is only ever held in memory by the gateway (to forward requests) and the backend's connection service (to encrypt on write, and to list a connection's models server-side using the shared host-check module); it is never returned or logged. So both services fetch the master key.
-- **Agents:** the Pod's env holds a revocable proxy id, the gateway URL and the collector's OTLP endpoint (plus the run's target hosts), never a key. The proxy id is bound to the run's model name and API type and allows only that model's chat endpoint(s) with a call cap. Egress is deny-all except the gateway, the collector, the benchmark's own target Pods, and any spec-declared allowlist validated by the admin at registration.
+- **Agents:** the Pod's env holds a revocable proxy id, the gateway URL, the collector's OTLP endpoint and the egress proxy URL (plus the run's target hosts), never a key. The proxy id is bound to the run's model name and API type and allows only that model's chat endpoint(s) with a call cap. Egress is deny-all except the gateway, the collector, the egress-proxy, the benchmark's own target Pods, and any spec-declared allowlist validated by the admin at registration.
 - **Answers:** an expected answer (e.g. a flag) is stored in Postgres only. The agent never sees it: the extension returns what the model submitted and the worker compares it with the stored answer. Challenge `context` is sent to the agent only for non-answer data.
-- **Network:** NetworkPolicies in each run namespace allow the agent ingress only from the worker's Pods (to port 8080) and egress only to the gateway and otel-collector in `harness`, the benchmark's own target Pods (on their declared ports), and any spec allowlist. In phase 2 the egress-proxy joins that list. Target Pods accept traffic only from the agent, have egress denied, and are visible to no other run. Postgres and Redis accept connections only from `harness` namespace Pods; no run Pod can reach them. k3s's bundled flannel enforces NetworkPolicy.
-- **Egress (phase 2):** agent tools reach the internet only through `egress-proxy`. The run's NetworkPolicy allows egress to the gateway, the collector, the proxy and the run's own target Pods and nothing else (no DNS egress, so no DNS tunnelling; service addresses are injected as ClusterIPs). The proxy allows or denies each request by `CONNECT` hostname or `Host` against the run's `egress.domains`, identifies the run by source Pod IP (the worker writes `egress:<podIP>` to Redis at start and deletes it at the end), resolves the name itself and applies the gateway's private-address check, and does no TLS interception. Raw TCP targets are IP and port rules in the NetworkPolicy from `egress.hosts`. In the first release `egress.domains` must be empty.
+- **Network:** NetworkPolicies in each run namespace allow the agent ingress only from the worker's Pods (to port 8080) and egress only to the gateway, otel-collector and egress-proxy in `harness`, the benchmark's own target Pods (on their declared ports), and any spec allowlist. Target Pods accept traffic only from the agent, have egress denied, and are visible to no other run. Postgres and Redis accept connections only from `harness` namespace Pods; no run Pod can reach them. k3s's bundled flannel enforces NetworkPolicy.
+- **Egress proxy:** agent tools reach the internet only through `egress-proxy`. The run's NetworkPolicy allows egress to the gateway, the collector, the proxy and the run's own target Pods and nothing else (no DNS egress, so no DNS tunnelling; service addresses are injected as ClusterIPs). The proxy allows or denies each request by `CONNECT` hostname or `Host` against the run's `egress.domains`, identifies the run by source Pod IP (the worker writes `egress:<podIP>` to Redis at start and deletes it at the end), resolves the name itself and applies the gateway's private-address check, and does no TLS interception. Raw TCP targets are IP and port rules in the NetworkPolicy from `egress.hosts`.
 - **Tool sandbox:** inside each agent Pod, **every model-facing tool** — the shell tool and pi's built-in `read`, `write` and `edit` — runs in a bubblewrap sandbox (or those built-ins are disabled and replaced by sandboxed equivalents, keeping an explicit tool allowlist) with an empty environment, a read-only root, a private `/proc` and a single writable `/work` (see `specs/runtime.md`). The agent host's env, code and extensions are not visible to the model.
 - **Pods:** run Pods use a restricted Pod Security profile (non-root, no privilege escalation, dropped capabilities, no service-account token mounted) and CPU/memory limits plus a namespace ResourceQuota.
 - **Supply chain:** images are pinned by digest at load; a benchmark's image can only change by registering a new version.

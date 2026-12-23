@@ -102,7 +102,7 @@ flowchart LR
 ```
 
 1. Clone `gitUrl@ref` shallowly; record the resolved commit SHA.
-2. Parse `benchmark.yaml` and every `challenges/*/challenge.yaml` with the shared zod schema in `backend/src/lib/spec.ts`. Reject unknown `apiVersion`, duplicate ids, id/directory mismatch, bad slugs, oversized files, and (for `egress`) disallowed destinations. Phase 1 rejects a non-empty `egress.domains` (the egress proxy is phase 2).
+2. Parse `benchmark.yaml` and every `challenges/*/challenge.yaml` with the shared zod schema in `backend/src/lib/spec.ts`. Reject unknown `apiVersion`, duplicate ids, id/directory mismatch, bad slugs, oversized files, and (for `egress`) disallowed destinations.
 3. Resolve the agent `<image>:<sha>` and each `targets[].image:<sha>` to a digest in GHCR; fail clearly when absent.
 4. In one transaction, insert a benchmark version (`git_url`, `ref`, `commit_sha`, `image_digest`, `spec`) and its challenges. The previous versions stay for history; the newest `ready` version of a `name` is what the UI offers.
 

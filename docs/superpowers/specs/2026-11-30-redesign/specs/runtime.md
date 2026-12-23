@@ -16,8 +16,8 @@ flowchart TB
   w[worker] -->|ingress 8080 only| p
   p -->|egress| gw[gateway]
   p -->|"OTLP spans"| ot[otel-collector]
-  p -.->|"phase 2: egress"| px[egress-proxy]
-  px -.->|"phase 2: egress.domains only"| web[allowed sites]
+  p -->|"tool HTTP(S)"| px[egress-proxy]
+  px -->|"egress.domains only"| web[allowed sites]
   p -->|"egress, spec allowlist only"| ex[extra hosts]
   p -->|"declared target ports only"| t
 ```
@@ -26,10 +26,10 @@ All in namespace `run-<runId>` (full UUID, lowercase), created by the worker:
 
 1. **Namespace** with labels `harness/run=<runId>`, `harness/benchmark=<name>`, `harness/owner=<userId hash>` and Pod Security `restricted` enforced.
 2. **ResourceQuota** (CPU/memory matching the spec's `resources` plus the targets' `resources`, and a Pod count of 1 + one per declared target).
-3. **Secret `run-env`**: `GATEWAY_URL`, `PROXY_ID`, `MODEL_CONFIG` (JSON: provider model name, exact pi API type, thinking level, price, context window, max output tokens), `CHALLENGE_ID`, `CHALLENGE_CONTEXT` (never the expected answer), `OTLP_ENDPOINT` (the in-cluster collector), and for each declared target `TARGET_<NAME>_HOST` (the target Service ClusterIP) and `TARGET_<NAME>_PORT`. In phase 2 it also carries `HTTP_PROXY`/`HTTPS_PROXY` (the egress proxy, `NO_PROXY` empty). No model key, no Netra key, and no expected answer.
+3. **Secret `run-env`**: `GATEWAY_URL`, `PROXY_ID`, `MODEL_CONFIG` (JSON: provider model name, exact pi API type, thinking level, price, context window, max output tokens), `CHALLENGE_ID`, `CHALLENGE_CONTEXT` (never the expected answer), `OTLP_ENDPOINT` (the in-cluster collector), `HTTP_PROXY`/`HTTPS_PROXY` (the egress proxy, `NO_PROXY` empty), and for each declared target `TARGET_<NAME>_HOST` (the target Service ClusterIP) and `TARGET_<NAME>_PORT`. No model key, no Netra key, and no expected answer.
 4. **NetworkPolicy** `agent-isolation`:
    - ingress: from Pods in namespace `harness` with label `app=worker`, port 8080 only;
-   - egress: to Pods labeled `app=gateway` and `app=otel-collector` in `harness` on their ports (in phase 2 also `app=egress-proxy`); **no DNS egress** (the Pod's env and `hostAliases` carry ClusterIPs for those services); to Pods labeled `app=target` in the same namespace on the ports declared in `benchmark.yaml`; and the spec's `egress.hosts` entries (resolved to IPs at run start, as CIDR rules).
+   - egress: to Pods labeled `app=gateway`, `app=otel-collector` and `app=egress-proxy` in `harness` on their ports; **no DNS egress** (the Pod's env and `hostAliases` carry ClusterIPs for those services, and the proxy resolves names on the tools' behalf); to Pods labeled `app=target` in the same namespace on the ports declared in `benchmark.yaml`; and the spec's `egress.hosts` entries (resolved to IPs at run start, as CIDR rules).
 5. **NetworkPolicy** `target-isolation` (selects `app=target` Pods): ingress from Pods labeled `app=agent` in the same namespace on the declared target ports only; egress **deny all** (no internet, no cluster, and no other run can reach them).
 6. **Targets** (when `benchmark.yaml` declares `targets`): one Pod (`app=target`, `target=<name>`) and one ClusterIP Service per entry, image at the pinned digest, `restartPolicy: Always`, non-root, env from the spec, resources from the spec. Targets are created before the agent and inherit the same per-run namespace cleanup.
 7. **Job `agent`**: `backoffLimit: 0`, `activeDeadlineSeconds: timeoutSeconds + 300` (a backstop: startup allowance plus the model timer), `ttlSecondsAfterFinished` as a safety net, one Pod labeled `app=agent` from `image@digest`, `envFrom: run-env`, `automountServiceAccountToken: false`, non-root, read-only root filesystem except a writable `/work` emptyDir, resource requests = limits, `terminationGracePeriodSeconds: 30` so the agent can flush traces on SIGTERM.
@@ -68,19 +68,19 @@ wait for Pod Running + Ready (readiness = GET /healthz on 8080)     [deadline: 5
 check cancel_requested once more → if set, cleanup and mark cancelled [never prompts the model]
 POST  http://<podIP>:8080/run {prompt}
 mark running (starting→running); start the model timer               [timeoutSeconds measured from here]
-SET egress:<podIP> in Redis {runId, domains}                         [phase 2 only; same TTL]
+SET egress:<podIP> in Redis {runId, domains}                         [lets the proxy authorize this Pod; same TTL]
 loop every 2s: check cancel_requested, model deadline, GET /state
    done  → GET /result → compare submission with Postgres answer
          → store result (with turns, tokens, cost) → mark done
    error → store error → mark error
    model deadline passed → mark timeout
 finally:
-   DEL proxy id (and egress:<podIP> in phase 2)
+   DEL proxy id and egress:<podIP>
    delete namespace (graceful: SIGTERM, 30s; lets the agent flush traces) — removes the agent Job and all target Pods/Services
    record terminal state if not already set
 ```
 
-Startup (image pull and Pod start) is bounded by a 5-minute allowance and does **not** count against `timeoutSeconds`: the model timer starts when the run becomes `running`. The Kubernetes `activeDeadlineSeconds` is only a backstop at `timeoutSeconds` plus that allowance. All TTLs (proxy id, and egress mapping in phase 2) are sized to the same total plus a margin.
+Startup (image pull and Pod start) is bounded by a 5-minute allowance and does **not** count against `timeoutSeconds`: the model timer starts when the run becomes `running`. The Kubernetes `activeDeadlineSeconds` is only a backstop at `timeoutSeconds` plus that allowance. All TTLs (proxy id and egress mapping) are sized to the same total plus a margin.
 
 Pod IP is read from the Pod status; the worker talks to the Pod IP directly (no per-run Service), which the NetworkPolicy ingress rule allows.
 
@@ -127,7 +127,7 @@ Requirements:
 - **Environment:** the sandboxed process starts with a cleared environment and only the variables the benchmark spec lists for tools, plus the run's `TARGET_<NAME>_HOST`/`TARGET_<NAME>_PORT` values so tools can reach the benchmark's targets.
 - **Filesystem:** read-only root restricted to what tools need (shell, standard tools, the challenge's files at the paths its spec names); `/app`, the extension sources and any answer material are not mounted; `/work` is the only writable path, backed by an emptyDir.
 - **Processes:** own PID namespace and a fresh `/proc`, so the host's `environ` and memory are unreadable; die-with-parent so nothing outlives a run.
-- **Network:** the sandbox shares the Pod's network, and bubblewrap cannot filter by destination, so the enforcement is outside it: the NetworkPolicy leaves only the gateway, the collector and the benchmark's own target Pods reachable (targets on their declared ports); in phase 2 the egress proxy joins that list and applies `egress.domains`. `HTTP_PROXY`/`HTTPS_PROXY` in the sandbox (phase 2) are a convenience for `curl` and similar; bypassing them (IP literals, custom resolvers) finds no route. A benchmark that needs no network may ask for `unshareNet` in its spec.
+- **Network:** the sandbox shares the Pod's network, and bubblewrap cannot filter by destination, so the enforcement is outside it: the NetworkPolicy leaves only the gateway, the collector, the egress proxy and the benchmark's own target Pods reachable (targets on their declared ports), and the proxy applies the benchmark's `egress.domains`. `HTTP_PROXY`/`HTTPS_PROXY` in the sandbox are a convenience for `curl` and similar; bypassing them (IP literals, custom resolvers) finds no route. A benchmark that needs no network may ask for `unshareNet` in its spec.
 - **Deliverable in `agent/`:** disable or replace pi's non-shell built-in tools and replace the shell tool with a sandboxed executor (extension override). Check the installed pi docs for how built-in tools are overridden/disabled before building.
 
 Kubernetes constraints to settle during the build (my analysis, not yet verified on a node):
@@ -166,6 +166,6 @@ Per-benchmark concurrency from the spec, enforced by the concurrency of that ben
 
 ## Local development
 
-`k3d` for the cluster pieces, driven by **Tilt** for the inner loop. The Tiltfile (at the repo root) applies the `deploy/` Kustomize local overlay to the k3d cluster and watches the long-lived harness services — api+worker (one process in phase 1), gateway, frontend, otel-collector, Postgres, Redis — rebuilding images into k3d (`k3d image import`) and live-reloading on change, with port-forwards for the UI and API. Egress-proxy joins in phase 2. Replaces the manual `docker build` → `k3d image import` → `kubectl apply -k` → rollout cycle.
+`k3d` for the cluster pieces, driven by **Tilt** for the inner loop. The Tiltfile (at the repo root) applies the `deploy/` Kustomize local overlay to the k3d cluster and watches the long-lived harness services — api+worker (one process in phase 1), gateway, frontend, otel-collector, egress-proxy, Postgres, Redis — rebuilding images into k3d (`k3d image import`) and live-reloading on change, with port-forwards for the UI and API. Replaces the manual `docker build` → `k3d image import` → `kubectl apply -k` → rollout cycle.
 
 Tilt does **not** manage the per-run path: `run-<id>` namespaces, agent Jobs, target Pods/Services and NetworkPolicies are created dynamically by the worker, so they stay outside Tilt. A dummy benchmark image that "solves" a trivial challenge exercises the path without spending model credits; a fake OpenAI-compatible server stands in for a provider behind the gateway.

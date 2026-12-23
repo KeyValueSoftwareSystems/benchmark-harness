@@ -46,12 +46,12 @@ What must work in the first release (phase 1):
 - Runs execute as restricted Kubernetes Jobs in per-run namespaces with the bubblewrap sandbox and tool allowlist; a proxy id permits only the run's model, its chat endpoint, and a per-run call cap; the worker compares the submitted answer against the answer stored in Postgres.
 - Runs record turns, token counts and cost. All signed-in users see run summaries; the flag, error text and trace link are visible to the owner and admins.
 - Runs export spans through the in-cluster `otel-collector` to Netra; run detail links to the trace in Netra (no waterfall chart).
+- Tool internet access goes through `egress-proxy`, which enforces the benchmark's `egress.domains` allowlist; raw TCP `egress.hosts` are NetworkPolicy rules.
 - A comparison table (models × benchmarks: pass rate, average cost, average duration, drill-down to each challenge) — a single query over `runs`, no separate reports service.
 - Audit log and rate limits.
 
 Deferred to phase 2 (later):
 
-- **Egress proxy** (`egress-proxy/`): first release runs benchmarks with no internet (`egress.domains` must be empty; raw TCP `egress.hosts` still works through NetworkPolicy). Needed only when a benchmark's tools need internet access, so it can wait.
 - **Trace waterfall chart** in the UI: run detail keeps a link to the trace in Netra; add the chart later if people ask for it.
 - **Separate API and worker processes**: phase 1 runs the API and the BullMQ processors as one program in one Deployment. Splitting into two Deployments (and giving the API no Kubernetes RBAC) is a later step.
 - **Agent bridge** (`createAgent`) in the frontend: using ui-sdk components keeps it easy to add later.
@@ -101,7 +101,7 @@ My calls, to check while reading:
 - Admins register benchmarks; users run them.
 - Node-level GHCR credentials in k3s `registries.yaml`.
 
-Decided by you after the reviewer pass: **tool traffic to the internet goes through an allowlisting egress proxy** (`egress-proxy/`), because `/etc/hosts` tricks are bypassable; raw TCP targets stay NetworkPolicy rules. My calls on top: it is a small Node service sharing the gateway's host-check module (squid is an acceptable alternative for the builder); it identifies runs by source Pod IP via Redis; no DNS egress from run Pods. **Deferred to phase 2** (see First release scope): phase 1 benchmarks run with `egress.domains` empty and `egress.hosts` only.
+Decided by you after the reviewer pass: **tool traffic to the internet goes through an allowlisting egress proxy** (`egress-proxy/`), because `/etc/hosts` tricks are bypassable; raw TCP targets stay NetworkPolicy rules. My calls on top: it is a small Node service sharing the gateway's host-check module (squid is an acceptable alternative for the builder); it identifies runs by source Pod IP via Redis; no DNS egress from run Pods. It is part of the first release.
 
 Decided by you after the reviewer pass: **a tool sandbox (bubblewrap) is required** because some models explore more files than they should; it also hides secrets and answer material from the model. See `specs/runtime.md`.
 
@@ -112,7 +112,7 @@ Added after the reviewer pass (my calls): `agent/` is copy-and-adapt from `main`
 0. **Needed from you before a plan:** (a) how the backend and gateway authenticate to AWS Secrets Manager from the k3s node (instance profile, static IAM key in a Secret, or OIDC), and whether the node is on AWS; (b) the public hostname, TLS termination (Traefik plus cert-manager?) and whether the cluster is reachable outside the company network, because Google OAuth redirect URLs and cookie settings depend on them.
 00. **Sandbox feasibility on the node:** the exact seccomp/user-namespace setup for bubblewrap under the `restricted` Pod Security profile, and how pi lets an extension override or disable its built-in tools (`read`, `write`, `edit` as well as `shell`). Both to verify early in the build. The `otel-collector` stays in the first release; only the UI waterfall chart is deferred.
 1. **ui-sdk (resolved, to confirm):** read from the project's `ui-sdk` skill. It is a headless behaviour library with Svelte support, so it fits SvelteKit; [frontend.md](frontend.md) now has a "Using ui-sdk" section. Still to verify once the packages are installed: the `@ui-sdk/svelte` docs' current guidance on SvelteKit with `ssr = false`. The trace waterfall chart is out of the first release (run detail links to Netra instead).
-2. Which domains and raw targets do the first real benchmarks need? (Mechanism is decided: `egress.domains` through the proxy in phase 2, `egress.hosts` through NetworkPolicy now; default is none.)
+2. Which domains and raw targets do the first real benchmarks need? (Mechanism is decided: `egress.domains` through the proxy, `egress.hosts` through NetworkPolicy; default is none.)
 3. KV LiteLLM base URL, and whether `/v1/models` works with a user's virtual key.
 4. Can one user hold several LiteLLM keys?
 5. Token usage and cost: resolved — the gateway does not need to parse usage. pi reports turns, tokens and cost from the model price in `models.json`; the base agent puts them in the result envelope and the worker stores them on `runs`. Confirm the pinned pi version exposes these fields.

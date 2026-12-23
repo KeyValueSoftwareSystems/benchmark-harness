@@ -153,7 +153,7 @@ Indexes: `(user_id, queued_at desc)`, `(status)`, `(benchmark_id, queued_at desc
 | `proxy:<id>` | `{runId, connectionId, modelName, apiType, maxCalls}` | run timeout + 5m startup allowance + margin |
 | `proxy:<id>:calls` | per-run call counter (integer) | same as `proxy:<id>` |
 | `bull:*` | BullMQ internals (queues `load`, `run:<benchmark>`); job ids are run ids | managed by BullMQ |
-| `egress:<podIP>` | `{runId, domains[]}` for the egress proxy (phase 2) | run timeout + 5m + margin |
+| `egress:<podIP>` | `{runId, domains[]}` for the egress proxy | run timeout + 5m + margin |
 
 There is **no** `sem:runs` counter: the global run cap is derived from the count of `starting`/`running` rows in Postgres, so a crashed worker cannot leak a slot.
 
