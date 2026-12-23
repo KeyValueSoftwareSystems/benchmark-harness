@@ -7,12 +7,12 @@
 | frontend | `frontend/` | SvelteKit static SPA (ui-sdk components), served by nginx | users and admins operate the platform |
 | backend api | `backend/` | Express, Deployment `backend` (phase 1 runs the processors in the same program) | REST, auth, benchmark loading, enqueueing |
 | backend worker | `backend/` (same image; separate entrypoint in phase 2) | same Deployment as the api in phase 1; separate Deployment `worker` in phase 2 | BullMQ processors that drive k8s Jobs |
-| gateway | `gateway/` | Deployment `gateway` | only path from agents to an LLM; holds decrypted keys briefly |
+| gateway | `gateway/` | Deployment `gateway` | only path from agents to KV LiteLLM; holds the one static LiteLLM API key from a Secret |
 | agent (base image) | `agent/` | image on GHCR | pi agent host + HTTP protocol; extended by benchmark repos |
 | benchmark images | external repos | images on GHCR | `FROM` the base image plus the benchmark's extension and assets |
 | otel-collector | `deploy/` | Deployment | receives agents' OTLP spans in-cluster and forwards them to Netra; holds the Netra key so agents never do |
 | egress-proxy | `egress-proxy/` | Deployment | the only route from agent tools to the internet: HTTP(S) forward proxy enforcing a per-run domain allowlist |
-| Postgres | `deploy/` | StatefulSet | users, benchmarks, connections, models, runs, audit |
+| Postgres | `deploy/` | StatefulSet | users, benchmarks, shared model catalog, runs, audit |
 | Redis | `deploy/` | StatefulSet | BullMQ queues, proxy ids |
 | k3s | host | single node | schedules everything above and the runs |
 
@@ -21,7 +21,7 @@ flowchart LR
   user([Browser]) -->|HTTPS| ing[Ingress]
   git[(Git repo)]
   ghcr[(GHCR)]
-  llm[(LLM provider)]
+  llm[(KV LiteLLM)]
   netra[(Netra)]
 
   subgraph H["namespace: harness"]
@@ -55,8 +55,7 @@ flowchart LR
   px -->|"allowlisted domains only"| web[(Allowed sites)]
   px --> rd
   gw --> rd
-  gw --> pg
-  gw -->|"real key, host-checked"| llm
+  gw -->|"static LiteLLM key from Secret"| llm
   otel --> netra
   worker -.->|clone spec| git
   worker -.->|"resolve digest"| ghcr
@@ -141,12 +140,12 @@ sequenceDiagram
   W->>K: delete namespace
 ```
 
-1. `POST /runs {modelId, benchmarkId, challengeKeys, requestId}`. The api checks the model belongs to the caller and its connection is not deleted, and the benchmark is `ready`. `requestId` is unique on `run_requests`: if the same id is sent again, the existing request and its run ids are returned instead of starting a second batch. Otherwise it inserts a `run_requests` row and one `runs` row per challenge (`queued`), copying the model's settings into each run (see [specs/data-model.md](specs/data-model.md)), then enqueues one BullMQ job per run on the benchmark's queue with the run id as the job id.
+1. `POST /runs {modelId, benchmarkId, challengeKeys, requestId}`. The api checks the model exists in the shared catalog (not archived) and the benchmark is `ready`. `requestId` is unique on `run_requests`: if the same id is sent again, the existing request and its run ids are returned instead of starting a second batch. Otherwise it inserts a `run_requests` row and one `runs` row per challenge (`queued`), copying the model's settings into each run (see [specs/data-model.md](specs/data-model.md)), then enqueues one BullMQ job per run on the benchmark's queue with the run id as the job id.
 2. A worker takes the job (per-benchmark concurrency), marks the run `starting`, and:
    - creates `run-<id>` and the NetworkPolicies;
    - creates the target Pods and Services declared in `benchmark.yaml` and waits for each target to become ready, checking `cancel_requested` while waiting (see [specs/runtime.md](specs/runtime.md));
-   - reads the target Service ClusterIPs and creates the per-run Secret (gateway URL, proxy id, challenge context, `TARGET_<NAME>_HOST`/`TARGET_<NAME>_PORT`);
-   - writes the proxy id to Redis (run id, connection id, model name, exact API type, call cap; TTL = timeout + startup allowance + margin);
+   - reads the target Service ClusterIPs and creates the per-run Secret (gateway URL, proxy id, model config, challenge context, `TARGET_<NAME>_HOST`/`TARGET_<NAME>_PORT`);
+   - writes the proxy id to Redis (run id, model name, exact API type, call cap; TTL = timeout + startup allowance + margin);
    - creates the Job from `image@digest`, `activeDeadlineSeconds` = timeout + startup allowance.
 3. It waits for the Pod to become ready (checking `cancel_requested`), checks `cancel_requested` once more, calls the agent's `POST /run` with the prompt, and **marks the run `running` and starts the model timer**. It then polls `GET /state`. The agent reaches the targets on their declared ports only; targets have no egress and are reachable by no other run.
 4. On `done` it fetches `GET /result`, compares the submitted answer with the expected answer stored in Postgres, writes the result with turns, token counts and cost to Postgres, and marks the run `done`. On error, timeout or cancel it records that instead.
@@ -155,7 +154,11 @@ sequenceDiagram
 
 ### Model calls
 
-The agent's model config (`models.json`) points at the gateway with the proxy id as its API key, the run's model name, the exact pi API type (which fixes the chat endpoint path and auth header), and the model's price, context window and max output. The gateway looks the id up, rejects any path or `model` other than the ones the proxy record allows, enforces a per-run call cap, loads and decrypts the connection from Postgres, checks the target host, and forwards. Details in [specs/gateway.md](specs/gateway.md).
+The agent's model config (`models.json`) points at the gateway with the proxy id as its API key, the run's model name, the exact pi API type (which fixes the chat endpoint path and auth header), and the model's price, context window and max output. The gateway looks the id up, rejects any path or `model` other than the ones the proxy record allows, enforces a per-run call cap, and forwards to the platform-configured KV LiteLLM origin with the one static LiteLLM key. Details in [specs/gateway.md](specs/gateway.md).
+
+### Manage the model catalog (admin)
+
+Admins add and archive models in the shared catalog: LiteLLM model id, exact pi API type, thinking level, price and token limits. Users pick any catalog model when starting a run. There are no per-user connections or keys; the product only talks to KV LiteLLM.
 
 ### Cancel
 
@@ -163,16 +166,16 @@ The agent's model config (`models.json`) points at the gateway with the proxy id
 
 ## Security model
 
-- **Keys:** AES-256-GCM at rest; the master key comes from AWS Secrets Manager (fetched at start by the backend and gateway, held in memory). Keys are write-only through the API. Plaintext is only ever held in memory by the gateway (to forward requests) and the backend's connection service (to encrypt on write, and to list a connection's models server-side using the shared host-check module); it is never returned or logged. So both services fetch the master key.
+- **Model key:** one static KV LiteLLM API key, stored in a `harness`-namespace Secret mounted only into the gateway. There are no per-user keys and no key storage in Postgres. The key never appears in run Pods, API responses, logs or benchmark repos. A run (and any hostile model) only ever holds a revocable proxy id.
 - **Agents:** the Pod's env holds a revocable proxy id, the gateway URL, the collector's OTLP endpoint and the egress proxy URL (plus the run's target hosts), never a key. The proxy id is bound to the run's model name and API type and allows only that model's chat endpoint(s) with a call cap. Egress is deny-all except the gateway, the collector, the egress-proxy, the benchmark's own target Pods, and any spec-declared allowlist validated by the admin at registration.
 - **Answers:** an expected answer (e.g. a flag) is stored in Postgres only. The agent never sees it: the extension returns what the model submitted and the worker compares it with the stored answer. Challenge `context` is sent to the agent only for non-answer data.
 - **Network:** NetworkPolicies in each run namespace allow the agent ingress only from the worker's Pods (to port 8080) and egress only to the gateway, otel-collector and egress-proxy in `harness`, the benchmark's own target Pods (on their declared ports), and any spec allowlist. Target Pods accept traffic only from the agent, have egress denied, and are visible to no other run. Postgres and Redis accept connections only from `harness` namespace Pods; no run Pod can reach them. k3s's bundled flannel enforces NetworkPolicy.
-- **Egress proxy:** agent tools reach the internet only through `egress-proxy`. The run's NetworkPolicy allows egress to the gateway, the collector, the proxy and the run's own target Pods and nothing else (no DNS egress, so no DNS tunnelling; service addresses are injected as ClusterIPs). The proxy allows or denies each request by `CONNECT` hostname or `Host` against the run's `egress.domains`, identifies the run by source Pod IP (the worker writes `egress:<podIP>` to Redis at start and deletes it at the end), resolves the name itself and applies the gateway's private-address check, and does no TLS interception. Raw TCP targets are IP and port rules in the NetworkPolicy from `egress.hosts`.
+- **Egress proxy:** agent tools reach the internet only through `egress-proxy`. The run's NetworkPolicy allows egress to the gateway, the collector, the proxy and the run's own target Pods and nothing else (no DNS egress, so no DNS tunnelling; service addresses are injected as ClusterIPs). The proxy allows or denies each request by `CONNECT` hostname or `Host` against the run's `egress.domains`, identifies the run by source Pod IP (the worker writes `egress:<podIP>` to Redis at start and deletes it at the end), resolves the name itself and applies a private-address (metadata/link-local) check, and does no TLS interception. Raw TCP targets are IP and port rules in the NetworkPolicy from `egress.hosts`.
 - **Tool sandbox:** inside each agent Pod, **every model-facing tool** — the shell tool and pi's built-in `read`, `write` and `edit` — runs in a bubblewrap sandbox (or those built-ins are disabled and replaced by sandboxed equivalents, keeping an explicit tool allowlist) with an empty environment, a read-only root, a private `/proc` and a single writable `/work` (see `specs/runtime.md`). The agent host's env, code and extensions are not visible to the model.
 - **Pods:** run Pods use a restricted Pod Security profile (non-root, no privilege escalation, dropped capabilities, no service-account token mounted) and CPU/memory limits plus a namespace ResourceQuota.
 - **Supply chain:** images are pinned by digest at load; a benchmark's image can only change by registering a new version.
 - **Auth:** Google sign-in via better-auth, domain-restricted; sessions in Postgres; roles checked in the service layer, not only the router.
-- **Audit:** model, connection, key, benchmark and run actions are recorded in `audit_log` (never key material).
+- **Audit:** model, benchmark and run actions are recorded in `audit_log` (never key material).
 
 ## Image and release pipeline
 

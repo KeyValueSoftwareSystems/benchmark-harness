@@ -6,11 +6,8 @@ Postgres is the source of truth (accessed only through Kysely repos). Redis hold
 
 ```mermaid
 erDiagram
-  USER ||--o{ CONNECTIONS : owns
-  USER ||--o{ MODELS : owns
-  CONNECTIONS ||--o{ MODELS : "used by"
-  BENCHMARKS ||--o{ CHALLENGES : has
   USER ||--o{ RUN_REQUESTS : starts
+  BENCHMARKS ||--o{ CHALLENGES : has
   MODELS ||--o{ RUN_REQUESTS : "run with"
   BENCHMARKS ||--o{ RUN_REQUESTS : targets
   RUN_REQUESTS ||--o{ RUNS : "expands to"
@@ -21,17 +18,10 @@ erDiagram
     text email
     text role
   }
-  CONNECTIONS {
-    uuid id
-    text kind
-    text base_url
-    text api_type
-    bytea key_ciphertext
-    timestamptz deleted_at
-  }
   MODELS {
     uuid id
     text model_name
+    text api_type
     jsonb pricing
     int context_window
     int max_output_tokens
@@ -98,25 +88,8 @@ One row per registered version.
 ### `challenges`
 `id`, `benchmark_id` fk, `key` (the challenge id slug), `title`, `prompt`, `tags text[]`, `context jsonb`, `answer text` (the expected answer for `result.kind: flag`; nullable for other kinds); unique `(benchmark_id, key)`. `answer` is never selected into an API response and never sent to the agent.
 
-### `connections`
-| Column | Notes |
-|---|---|
-| id, user_id fk | strictly per user |
-| name | label |
-| kind | `litellm|custom` |
-| base_url | fixed by platform for `litellm`; user HTTPS URL for `custom`, normalized on save (no trailing slash, no trailing `/v1`) |
-| api_type | exact pi type: `openai-completions`, `openai-responses` or `anthropic-messages` |
-| key_ciphertext, key_nonce, key_tag | AES-256-GCM |
-| key_version | for master-key rotation |
-| deleted_at | nullable; set when the user deletes the connection |
-| created_at, updated_at | |
-
-Never selected by default: repos return a `ConnectionPublic` shape without key columns; only the gateway's `getWithKey` path reads them.
-
-Deleting a connection **always succeeds** and wipes the key: `key_ciphertext`, `key_nonce` and `key_tag` are set to null and `deleted_at` is set (the row stays so history makes sense). Its models can no longer start new runs (`POST /runs` rejects them); old runs keep their `settings_snapshot`. Replacing a key (`PUT /connections/:id/key`) is refused once the connection is deleted.
-
 ### `models`
-`id`, `user_id` fk, `connection_id` fk, `model_name` (provider-side id), `display_name`, `thinking_level`, `pricing jsonb` (`{input, output, cacheRead, cacheWrite}` USD per million tokens), `context_window int`, `max_output_tokens int`, `archived boolean`, `created_at`. A model with runs is archived, not deleted. Pricing is required on create (zeros allowed); context window and max output are passed to pi's `models.json` so a large model is not held back and a small one fails cleanly; the values used are copied into `runs.settings_snapshot`.
+The shared catalog of KV LiteLLM models, managed by admins. Columns: `id`, `model_name` (LiteLLM model id, unique), `display_name`, `api_type` (exact pi type: `openai-completions`, `openai-responses` or `anthropic-messages`), `thinking_level`, `pricing jsonb` (`{input, output, cacheRead, cacheWrite}` USD per million tokens), `context_window int`, `max_output_tokens int`, `archived boolean`, `created_at`. There is no `user_id` or connection: everyone picks from the same catalog. A model with runs is archived, not deleted. Pricing is required on create (zeros allowed); API type, context window and max output are passed to pi's `models.json`; the values used are copied into `runs.settings_snapshot`.
 
 ### `run_requests`
 One per "start": `id`, `user_id`, `model_id`, `benchmark_id`, `challenge_keys text[]`, `request_id text unique not null` (client-supplied idempotency key), `created_at`.
@@ -128,7 +101,7 @@ One per "start": `id`, `user_id`, `model_id`, `benchmark_id`, `challenge_keys te
 | request_id | fk run_requests |
 | user_id | denormalised for filtering |
 | model_id, model_name_snapshot | snapshot survives archive/rename |
-| settings_snapshot | jsonb copied at run creation: provider model id, thinking level, API type, base URL (never the key), pricing, context window and max output |
+| settings_snapshot | jsonb copied at run creation: LiteLLM model id, thinking level, API type, configured LiteLLM base URL (never the key), pricing, context window and max output |
 | benchmark_id, challenge_id | fk |
 | status | `queued|starting|running|done|error|cancelled|timeout` |
 | cancel_requested | boolean |
@@ -144,22 +117,22 @@ One per "start": `id`, `user_id`, `model_id`, `benchmark_id`, `challenge_keys te
 Indexes: `(user_id, queued_at desc)`, `(status)`, `(benchmark_id, queued_at desc)`. Transitions are `update ... where id = $1 and status = $expected`. The comparison screen aggregates these columns by model and benchmark.
 
 ### `audit_log`
-`id`, `at`, `actor_user_id`, `action` (`benchmark.register`, `connection.create`, `connection.key_replace`, `connection.delete`, `model.create`, `model.archive`, `run.start`, `run.cancel`, `user.role_change`, ...), `target_type`, `target_id`, `meta jsonb` (never key material).
+`id`, `at`, `actor_user_id`, `action` (`benchmark.register`, `model.create`, `model.archive`, `run.start`, `run.cancel`, `user.role_change`, ...), `target_type`, `target_id`, `meta jsonb` (never key material).
 
 ## Redis keys
 
 | Key | Value | TTL |
 |---|---|---|
-| `proxy:<id>` | `{runId, connectionId, modelName, apiType, maxCalls}` | run timeout + 5m startup allowance + margin |
+| `proxy:<id>` | `{runId, modelName, apiType, maxCalls}` | run timeout + 5m startup allowance + margin |
 | `proxy:<id>:calls` | per-run call counter (integer) | same as `proxy:<id>` |
 | `bull:*` | BullMQ internals (queues `load`, `run:<benchmark>`); job ids are run ids | managed by BullMQ |
 | `egress:<podIP>` | `{runId, domains[]}` for the egress proxy | run timeout + 5m + margin |
 
 There is **no** `sem:runs` counter: the global run cap is derived from the count of `starting`/`running` rows in Postgres, so a crashed worker cannot leak a slot.
 
-## Encryption
+## Keys
 
-AES-256-GCM, a fresh 96-bit nonce per write, the master key from AWS Secrets Manager. The user id is bound as additional authenticated data so ciphertext cannot be moved between rows. `key_version` tracks which master key encrypted a row; rotation is a background re-encrypt.
+The only model key is the static KV LiteLLM API key, held in a Kubernetes Secret mounted into the gateway. Nothing key-related is stored in Postgres and there is no encryption-at-rest code; the Netra key likewise lives only in the collector's Secret.
 
 ## Retention
 
@@ -167,7 +140,7 @@ Finished runs stay in Postgres. BullMQ completed/failed jobs are removed after a
 
 ## Backups (deferred)
 
-Postgres will hold users, connections, encrypted keys, every run and the audit log on a single machine. Backups are **deferred to phase 2**: a daily backup copied off the machine plus a restore tried once. Until then a disk failure would lose the history; accepted for the first release.
+Postgres will hold users, the model catalog, every run and the audit log on a single machine. Backups are **deferred to phase 2**: a daily backup copied off the machine plus a restore tried once. Until then a disk failure would lose the history; accepted for the first release.
 
 ## Migrations
 

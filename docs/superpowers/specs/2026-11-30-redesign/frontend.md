@@ -1,6 +1,6 @@
 # Frontend Design
 
-Built with **SvelteKit** (Svelte 5), with **ui-sdk** for components (see "Using ui-sdk" below). The frontend lives in `frontend/` and talks only to the backend REST API with the better-auth session cookie. No keys or secrets ever reach the browser beyond what the user types into the connection form.
+Built with **SvelteKit** (Svelte 5), with **ui-sdk** for components (see "Using ui-sdk" below). The frontend lives in `frontend/` and talks only to the backend REST API with the better-auth session cookie. No keys or secrets ever reach the browser.
 
 **SvelteKit setup (my calls):**
 - `adapter-static` in SPA mode (`ssr = false`, fallback `index.html`), served by nginx in the `harness` namespace. There is no Node server to run, and SvelteKit's server side would add nothing since all data comes from the backend. If a server-side route guard is wanted later, switching to `adapter-node` is a contained change.
@@ -24,11 +24,10 @@ Screens map onto components (builder confirms against the installed docs):
 | Need | Component |
 |---|---|
 | Sign in, run, register, cancel | Button |
-| Pick a model, connection or API style | Select (Combobox when the connection's model list is long) |
+| Pick a model or API type | Select (Combobox when the catalog is long) |
 | Pick challenges (with "all") | Checkbox group, or Listbox with multiple selection |
-| Add model, add connection, start run | Dialog (the two-step add model flow is a Dialog with steps) |
-| Cancel a run, archive a model, replace a key | Alert Dialog |
-| API key and URL fields | Field + `PasswordInput` / `Input` |
+| Add catalog model, start run | Dialog |
+| Cancel a run, archive a model | Alert Dialog |
 | Runs and benchmarks tables | plain table markup with Pagination |
 | My runs / All runs | Segmented Control (or Tabs) |
 | Run trace timing | No waterfall chart in the first release: run detail links to the trace in Netra |
@@ -41,7 +40,7 @@ Agent-readiness (`createAgent` bridge) is **deferred to phase 2**: there is no f
 ## Principles
 
 - The UI is a thin client: permissions are enforced by the backend; the UI only hides what a role cannot do.
-- Keys are write-only: after saving, a connection shows a masked placeholder and "replace key", never the value.
+- Users never handle model keys: the platform holds one static LiteLLM key in the gateway.
 - A run's state comes from the backend by polling (every 2-3s while a run is active, backing off when idle); server-sent events are a later improvement.
 - The look follows the AI Scout identity from the old UI where the design system allows it (see the old `src/ui/` at `main` for reference), but it is rebuilt, not ported.
 
@@ -53,12 +52,12 @@ flowchart TD
   S --> B[Benchmarks]
   S --> RN[Runs]
   S --> C[Compare]
-  S --> M[Models and connections]
+  S --> M[Models]
   S --> AD["Admin, admins only"]
   B --> BD[Benchmark detail] --> SR[Start a run]
   RN --> RD[Run detail]
   C --> CD["Models × benchmarks, drill-down per challenge"]
-  M --> AM["Add model: choose connection, then model"]
+  M --> MC["Shared catalog (admins add/archive)"]
   AD --> AB[Register benchmark]
   AD --> AU[Users and roles]
   AD --> AL[Audit log]
@@ -73,7 +72,7 @@ Top bar with a user menu (name, role, sign out); navigation: Benchmarks, Runs, C
 ### Benchmarks
 List of loaded benchmarks (name, version/commit, challenge count, status). Detail page: description, challenges with their prompts, and a **Run** action.
 
-**Start a run** (dialog or page): choose one of your models, choose challenges (a checklist with "all"), confirm. Shows the number of runs that will be queued. Disabled with an explanation if the user has no model. The frontend generates a `requestId` once per dialog and sends it with `POST /runs`; the confirm button is disabled while the request is in flight, and a retry after a slow response reuses the same `requestId` so no second batch starts.
+**Start a run** (dialog or page): choose a model from the shared catalog, choose challenges (a checklist with "all"), confirm. Shows the number of runs that will be queued. Disabled with an explanation if the catalog has no models yet. The frontend generates a `requestId` once per dialog and sends it with `POST /runs`; the confirm button is disabled while the request is in flight, and a retry after a slow response reuses the same `requestId` so no second batch starts.
 
 ### Runs
 Table of runs: benchmark/challenge, model, status, **Triggered by**, started, duration. Filter: **My runs / All runs** (users default to mine; the toggle is available to everyone for visibility, per the platform plan: users see their own by default and admins see all). Cancel is shown only on runs the user owns (admins: any). Run detail: status timeline, result (e.g. flag found / score), turns, tokens, cost and duration, and the model-name snapshot. The flag, error text, trace link and details are shown to the owner and admins only; other users see the summary (who, model, challenge, status, score, duration). A **Cancel all** action on a request cancels every unfinished run in it (`POST /run-requests/:id/cancel`).
@@ -81,18 +80,14 @@ Table of runs: benchmark/challenge, model, status, **Triggered by**, started, du
 ### Compare
 One table of models × benchmarks from `GET /compare`: run count, pass rate, average cost and average duration, with a drill-down per challenge (pass rate, average cost, average duration) linking to the filtered runs list. This is the first-release replacement for the old reports page.
 
-### Models and connections
-Two-step **Add model**:
-1. Choose a connection (or add one): *KV LiteLLM* (paste your virtual key once; URL fixed by the platform) or *Custom* (HTTPS URL, API type: OpenAI Chat Completions / OpenAI Responses / Anthropic Messages, key). Deleting a connection always works — it wipes the stored key and keeps history; its models can no longer start runs.
-2. Choose a model: picked from the connection's model list when the proxy supports it, otherwise typed; set the thinking level, price (input, output, cache read, cache write), context window and max output tokens.
-
-List shows each model with its connection, archived models hidden by default. Deleting a model that has runs archives it.
+### Models
+The shared LiteLLM catalog. Every user sees the list (model name, API type, thinking level, price, context window, max output); archived models are hidden by default. Admins add a model (LiteLLM model id, display name, API type, thinking level, price, context window, max output tokens) and archive one that has runs. There are no per-user connections or keys.
 
 ### Admin
 - **Benchmarks:** register by URL (git URL, ref), see load status and errors, refresh to a new commit.
+- **Model catalog:** add and archive shared models.
 - **Users:** list, change role.
 - **Audit log:** filterable read-only view.
-Admins cannot manage other users' connections or models (by design).
 
 ## Structure
 
@@ -115,7 +110,7 @@ frontend/
 
 ## Error and empty states
 
-Every list has an empty state that says what to do next (no benchmarks yet; no models yet, add one). Backend `{error: {code, message}}` bodies are shown as inline messages. A 401 sends the user to login; a 403 shows a plain "not allowed".
+Every list has an empty state that says what to do next (no benchmarks yet; model catalog empty, ask an admin to add one). Backend `{error: {code, message}}` bodies are shown as inline messages. A 401 sends the user to login; a 403 shows a plain "not allowed".
 
 ## Left to the builder
 

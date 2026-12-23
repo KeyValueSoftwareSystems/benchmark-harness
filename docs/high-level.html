@@ -125,7 +125,7 @@
     <h1>Benchmark Harness — High-Level Architecture</h1>
     <p class="subtitle">
       The Benchmark Harness lets people at KeyValue test AI models against company-owned benchmarks.
-      A user signs in with Google, picks one of their own models and a benchmark, and the platform runs
+      A user signs in with Google, picks a model from the shared catalog and a benchmark, and the platform runs
       the benchmark in an isolated Kubernetes Job. Benchmarks are git repositories the company owns;
       every run is its own fresh namespace, the agent never holds a real model API key, and a record of
       who ran what is kept in Postgres. This page shows every part of the system, how the main flows
@@ -149,24 +149,23 @@ flowchart TB
     ing["Ingress<br/>the front door: routes traffic<br/>/ → frontend, /api → api"]
     api["api (backend web server)<br/>handles sign-in and all requests,<br/>checks permissions, queues work"]
     worker["worker (background job runner)<br/>phase 1: same program as api;<br/>1. loads benchmark repos from git<br/>2. for each run: creates the k8s Job<br/>+ any target services, starts it,<br/>watches progress, saves the result,<br/>then cleans up"]
-    gw["gateway<br/>the only path from a running agent to an LLM;<br/>uses the user's stored key on the agent's behalf,<br/>bound to the run's model, chat endpoint and call cap"]
+    gw["gateway<br/>the only path from a running agent to KV LiteLLM;<br/>uses one static LiteLLM key from a Secret,<br/>bound to the run's model, chat endpoint and call cap"]
     otel["otel-collector<br/>relays agent trace spans to Netra"]
     px["egress-proxy<br/>the only internet route for agent tools;<br/>allows only approved domains"]
-    pg[("Postgres<br/>the source of truth: users, benchmarks,<br/>connections, models, runs, audit log")]
+    pg[("Postgres<br/>the source of truth: users, benchmarks,<br/>shared model catalog, runs, audit log")]
     rd[("Redis<br/>job queues (BullMQ)<br/>+ temporary proxy ids")]
   end
 
   subgraph R["namespace: run-id (one fresh namespace per run)"]
     np["NetworkPolicies<br/>worker may connect; agent may reach only<br/>gateway, collector, egress-proxy and its targets"]
-    sec["Secret<br/>config handed to the agent:<br/>gateway URL, proxy id, challenge details,<br/>target hosts — never the real API key"]
+    sec["Secret<br/>config handed to the agent:<br/>gateway URL, proxy id, challenge details,<br/>target hosts — never a model API key"]
     agent["agent Pod<br/>where the model actually runs:<br/>pi agent host + sandbox + benchmark code"]
     tgt["target Pods + Services<br/>per-run helper services the benchmark<br/>declares (reachable only by the agent)"]
   end
 
   git[("Git repo<br/>benchmark.yaml + code")]
   ghcr[("GHCR<br/>agent base + benchmark images")]
-  aws[("AWS Secrets Manager<br/>master encryption key")]
-  llm[("LLM provider<br/>KV LiteLLM / custom")]
+  llm[("KV LiteLLM<br/>static key in gateway Secret")]
   web[("Allowlisted sites")]
   netra[("Netra")]
 
@@ -188,12 +187,9 @@ flowchart TB
   agent -->|"declared target ports only"| tgt
   px -->|"approved domains only"| web
   gw -->|"look up proxy id"| rd
-  gw -->|"load + decrypt connection"| pg
-  gw -->|"forward with real key,<br/>host-checked"| llm
+  gw -->|"forward with static LiteLLM key"| llm
   otel --> netra
   R -.->|"image pulled by k3s"| ghcr
-  api -.->|"fetch master key"| aws
-  gw -.->|"fetch master key"| aws
       </pre>
     </div>
 
@@ -204,7 +200,7 @@ flowchart TB
         <dd>The front door of the cluster. Routes <code>/api</code> to the backend and everything else to the frontend, same-origin, so the session cookie is first-party.</dd>
 
         <dt>frontend</dt>
-        <dd>The web interface people see in their browser (SvelteKit SPA + ui-sdk, served by nginx). It only calls the backend API; it never holds keys. Screens: Login, Benchmarks, Runs, Compare, Models &amp; connections, and Admin (benchmarks, users, audit log).</dd>
+        <dd>The web interface people see in their browser (SvelteKit SPA + ui-sdk, served by nginx). It only calls the backend API; it never holds keys. Screens: Login, Benchmarks, Runs, Compare, Models, and Admin (benchmarks, model catalog, users, audit log).</dd>
 
         <dt>api</dt>
         <dd>The backend web server (Express 5). Handles Google sign-in (better-auth), answers REST requests, enforces permissions in the service layer (owners and admins), and puts benchmark loads and runs onto the queue. In phase 1 it runs in the same program as the worker (which holds the Kubernetes permissions); after the phase 2 split the api has no Kubernetes access.</dd>
@@ -213,10 +209,10 @@ flowchart TB
         <dd>The background job runner — the half of the backend that does the heavy lifting. In phase 1 it runs in the same program and Deployment as the api; phase 2 can split it out. It has two jobs:
           <br>• <strong>Benchmark loading:</strong> clones a benchmark's git repo, validates <code>benchmark.yaml</code> and <code>challenges/*/challenge.yaml</code>, resolves the agent image and each target image to a digest in GHCR, inserts the benchmark version + challenges in Postgres, and marks it ready (or records a load error).
           <br>• <strong>Run execution:</strong> for each queued run, it creates a fresh Kubernetes namespace, NetworkPolicies, any target Pods/Services and a Secret, writes a temporary proxy id to Redis (bound to the run's model and API type), creates the Kubernetes Job from the pinned image, starts the agent, polls its progress (watching for cancel/timeout), collects the result and compares any submitted answer with Postgres, then deletes the namespace.
-          <br>It is the only service with Kubernetes permissions, and it never handles the user's real API key.</dd>
+          <br>It is the only service with Kubernetes permissions, and it never handles a model key.</dd>
 
         <dt>gateway</dt>
-        <dd>The only route from a running agent to an LLM. It looks up the agent's temporary proxy id, rejects paths or models other than the ones the id allows, enforces a per-run call cap, loads and decrypts the user's connection from Postgres, checks the target host is safe (no private/metadata addresses), and forwards the request streaming the response back. Speaks the exact OpenAI chat/responses and Anthropic message APIs.</dd>
+        <dd>The only route from a running agent to KV LiteLLM. It looks up the agent's temporary proxy id, rejects paths or models other than the ones the id allows, enforces a per-run call cap, and forwards to the platform-configured LiteLLM origin with the one static LiteLLM key, streaming the response back. Speaks the exact OpenAI chat/responses and Anthropic message APIs.</dd>
 
         <dt>egress-proxy</dt>
         <dd>The only way agent tools can reach the internet. It allows or denies each request by hostname against the benchmark's <code>egress.domains</code> allowlist, identifies the run by its Pod IP, resolves names itself, and applies the private-address check.</dd>
@@ -228,13 +224,13 @@ flowchart TB
         <dd>Optional per-run helper services a benchmark declares in <code>benchmark.yaml</code> (for example a vulnerable service the agent must attack). The worker starts them fresh for every run, the agent can reach them on their declared ports, and they have no outbound network and are reachable by no other run.</dd>
 
         <dt>Secret</dt>
-        <dd>The per-run <code>run-env</code> Secret: gateway URL, proxy id, model config (name, API type, thinking level, price, context window, max output), challenge prompt/context, target host/port, OTLP endpoint, egress-proxy URL. It never contains the user's real API key, the Netra key, or the expected answer.</dd>
+        <dd>The per-run <code>run-env</code> Secret: gateway URL, proxy id, model config (name, API type, thinking level, price, context window, max output), challenge prompt/context, target host/port, OTLP endpoint, egress-proxy URL. It never contains a model API key, the Netra key, or the expected answer.</dd>
 
         <dt>NetworkPolicy</dt>
         <dd>Locks down the run namespace: the agent accepts connections only from the worker, and can reach only the gateway, collector, egress-proxy and its own targets; target Pods accept traffic only from the agent and have all egress denied.</dd>
 
         <dt>Postgres</dt>
-        <dd>The source of truth: users, model connections, models, benchmark versions + challenges, run requests, runs, and the audit log. State survives restarts.</dd>
+        <dd>The source of truth: users, the shared model catalog, benchmark versions + challenges, run requests, runs, and the audit log. State survives restarts.</dd>
 
         <dt>Redis</dt>
         <dd>Holds the BullMQ job queues and short-lived runtime data (proxy ids, egress mapping). Not a source of truth.</dd>
@@ -248,11 +244,8 @@ flowchart TB
         <dt>GHCR</dt>
         <dd>Where the agent base image and each benchmark/target image live. Images are tagged with the commit SHA and pinned by digest at load time.</dd>
 
-        <dt>AWS Secrets Manager</dt>
-        <dd>Holds the master encryption key the backend and gateway use to encrypt/decrypt stored API keys.</dd>
-
-        <dt>LLM provider</dt>
-        <dd>KV LiteLLM (default) or a custom OpenAI/Anthropic-compatible endpoint the user supplied. Reached only by the gateway, with the user's real key.</dd>
+        <dt>KV LiteLLM</dt>
+        <dd>The single upstream for model calls, reached only by the gateway with one static LiteLLM API key held in a gateway-only Secret (never in run Pods or the browser).</dd>
 
         <dt>Allowlisted sites</dt>
         <dd>Websites agent tools may reach, if the benchmark declares them in <code>egress.domains</code>. Default: none.</dd>
@@ -276,7 +269,7 @@ flowchart TB
 
       <h3>Start a run (user)</h3>
       <ol>
-        <li>User sends <code>POST /runs { modelId, benchmarkId, challengeKeys, requestId }</code>. The api checks the model belongs to the caller and its connection is not deleted, and the benchmark is ready, records a <code>run_requests</code> row (unique on <code>requestId</code>, so a double click or retry returns the same batch) and one <code>runs</code> row per challenge (<code>queued</code>) with the model settings copied in, then enqueues a BullMQ job per run (job id = run id).</li>
+        <li>User sends <code>POST /runs { modelId, benchmarkId, challengeKeys, requestId }</code>. The api checks the model exists in the shared catalog (not archived) and the benchmark is ready, records a <code>run_requests</code> row (unique on <code>requestId</code>, so a double click or retry returns the same batch) and one <code>runs</code> row per challenge (<code>queued</code>) with the model settings copied in, then enqueues a BullMQ job per run (job id = run id).</li>
         <li>A worker takes the job, marks the run <code>starting</code>, creates namespace <code>run-&lt;id&gt;</code> + NetworkPolicies, starts any declared target Pods/Services and waits for readiness, injects model config + target hosts + proxy id into the Secret, writes the proxy id to Redis (bound to model name, API type and call cap), and creates the Job from <code>image@digest</code>.</li>
         <li>The worker waits for the agent Pod to be ready, checks cancel once more, calls its <code>POST /run</code> with the prompt, marks the run <code>running</code> and starts the model timer, then polls <code>GET /state</code> every 2s (checking cancel/deadline). A cancel during startup stops before <code>POST /run</code>.</li>
         <li>Model calls go to the gateway with the proxy id (never a real key); the gateway allows only the run's model and chat endpoint, with a call cap. Tools run in the sandbox; tool internet traffic goes through egress-proxy with the benchmark's domain allowlist.</li>
@@ -288,7 +281,7 @@ flowchart TB
       <p>Owner or admin calls <code>POST /runs/:id/cancel</code>, which sets <code>cancel_requested</code>; <code>POST /run-requests/:id/cancel</code> cancels every unfinished run in a batch. The worker checks it during startup, once more just before <code>POST /run</code>, and on each poll, then deletes the namespace and records <code>cancelled</code>. Queued runs are removed from BullMQ directly.</p>
 
       <h3>Model call through the gateway</h3>
-      <p>Agent → gateway with proxy id → gateway looks it up and rejects unknown/expired/not-running → allows only the run's chat endpoint and model, with a call cap → loads and decrypts the user's connection from Postgres → checks the target host → forwards to normalized base URL + canonical path with the real key and streams the response back. The real key never reaches the agent. On deploy the gateway drains open streams, and runs that still fail through the gateway are marked <code>error</code>, not scored as model failures.</p>
+      <p>Agent → gateway with proxy id → gateway looks it up and rejects unknown/expired → allows only the run's chat endpoint and model, with a call cap → forwards to the configured KV LiteLLM origin (normalized base URL + canonical path) with the static LiteLLM key and streams the response back. The key never reaches the agent. On deploy the gateway drains open streams, and runs that still fail through the gateway are marked <code>error</code>, not scored as model failures.</p>
     </section>
 
     <section class="section">
@@ -296,11 +289,11 @@ flowchart TB
       <p>Two roles (Google sign-in restricted to <code>@keyvalue.systems</code>): <strong>user</strong> and <strong>admin</strong>.</p>
       <table>
         <tr><th>Action</th><th>User</th><th>Admin</th></tr>
-        <tr><td>Start a run</td><td>Own models</td><td>Own models</td></tr>
+        <tr><td>Start a run</td><td>Any model in the shared catalog</td><td>Any model in the shared catalog</td></tr>
         <tr><td>See runs</td><td>Own by default, toggle to all summaries; flag/error/trace only on own runs</td><td>All summaries; flag/error/trace on any</td></tr>
         <tr><td>Cancel runs</td><td>Own (single or whole batch)</td><td>Any (single or whole batch)</td></tr>
         <tr><td>Compare models</td><td>Yes (summary data)</td><td>Yes</td></tr>
-        <tr><td>Manage connections and models</td><td>Own</td><td>None (by design)</td></tr>
+        <tr><td>Manage the shared model catalog</td><td>No (pick from it)</td><td>Yes</td></tr>
         <tr><td>Register benchmarks, manage users, view audit log</td><td>No</td><td>Yes</td></tr>
       </table>
       <p>Permissions are enforced by the backend service layer; the UI only hides what a role cannot do.</p>
@@ -325,12 +318,11 @@ flowchart TB
       <table>
         <tr><th>Store</th><th>Holds</th></tr>
         <tr><td>Postgres · users</td><td>Email, name, role (<code>user</code>/<code>admin</code>), last login (better-auth user table extended).</td></tr>
-        <tr><td>Postgres · connections</td><td>Per-user model connection: <code>litellm</code> or <code>custom</code>, normalized base URL, exact API type (<code>openai-completions</code>/<code>openai-responses</code>/<code>anthropic-messages</code>), encrypted key, key version, <code>deleted_at</code> (delete wipes the key and keeps the row).</td></tr>
-        <tr><td>Postgres · models</td><td>Belongs to a connection and an owner: provider model id, thinking level, price (input/output/cache), context window, max output, archived flag.</td></tr>
+        <tr><td>Postgres · models</td><td>Shared admin-managed catalog backed by KV LiteLLM: model id, exact API type (<code>openai-completions</code>/<code>openai-responses</code>/<code>anthropic-messages</code>), thinking level, price (input/output/cache), context window, max output, archived flag. No owner or connection.</td></tr>
         <tr><td>Postgres · benchmarks / challenge versions</td><td>Registered repo URL, ref, commit SHA, image digest, parsed spec; challenges per version including the expected <code>answer</code> (never returned by the API or sent to the agent). Old versions retained.</td></tr>
         <tr><td>Postgres · run_requests</td><td>One row per start: request id (unique idempotency key), user, model, benchmark, challenges, time.</td></tr>
         <tr><td>Postgres · runs</td><td>Per-run result: run id, model id + model-name snapshot + settings snapshot (API type, base URL, price, limits, thinking level), status, result JSON, error, turns, duration, input/output tokens, cost, trace id.</td></tr>
-        <tr><td>Postgres · audit_log</td><td>Who did what and when (model, connection, key, benchmark, run actions; never key material).</td></tr>
+        <tr><td>Postgres · audit_log</td><td>Who did what and when (model, benchmark, run actions; never key material).</td></tr>
         <tr><td>Redis</td><td>BullMQ queues (<code>load</code>, per-benchmark <code>run:&lt;name&gt;</code>, job id = run id), temporary proxy ids and call counters, egress pod-IP mapping.</td></tr>
       </table>
     </section>
@@ -338,8 +330,8 @@ flowchart TB
     <section class="section">
       <h2>Security model</h2>
       <ul>
-        <li><strong>Keys at rest:</strong> AES-256-GCM; the master key comes from AWS Secrets Manager, held in memory by the backend and gateway. Keys are write-only — never returned or logged.</li>
-        <li><strong>Agents never hold keys:</strong> the Pod gets a revocable per-job proxy id and the gateway URL. The gateway holds plaintext only long enough to forward a request.</li>
+        <li><strong>Model key:</strong> one static KV LiteLLM API key in a gateway-only Secret. It is never stored in Postgres, the browser, run Pods or logs; there are no per-user keys.</li>
+        <li><strong>Agents never hold keys:</strong> the Pod gets a revocable per-job proxy id and the gateway URL. The proxy id is bound to the run's model, chat endpoint and call cap.</li>
         <li><strong>Network isolation:</strong> every run has its own namespace with NetworkPolicies. The agent accepts traffic only from the worker and reaches only the gateway, collector, egress-proxy, its own targets, and any spec allowlist. Targets accept traffic only from the agent and have egress denied. Postgres and Redis are unreachable from run Pods.</li>
         <li><strong>Internet egress:</strong> agent tools reach the internet only through the egress-proxy, which enforces the benchmark's domain allowlist, resolves names itself, and applies the private-address (metadata/link-local) check; no DNS egress from run Pods.</li>
         <li><strong>Tool sandbox:</strong> the model's shell and built-in file tools (<code>read</code>/<code>write</code>/<code>edit</code>) run in a bubblewrap sandbox or are disabled, with an explicit tool allowlist, a cleared environment, read-only root, private <code>/proc</code>, and a single writable <code>/work</code>. The agent host's env, code and extensions are hidden from the model.</li>
@@ -347,8 +339,8 @@ flowchart TB
         <li><strong>Answers:</strong> expected answers are stored only in Postgres; the agent returns the model's submission and the worker compares. Challenge <code>context</code> and target <code>env</code> are never returned by the API.</li>
         <li><strong>Pod hardening:</strong> restricted Pod Security (non-root, no privilege escalation, dropped capabilities, no service-account token), CPU/memory limits, and a namespace ResourceQuota.</li>
         <li><strong>Supply chain:</strong> images are pinned by digest at load time; a benchmark's image can only change by registering a new version.</li>
-        <li><strong>Auth:</strong> Google sign-in restricted to <code>@keyvalue.systems</code> (hint plus server-side domain check); sessions in Postgres; roles checked in the service layer; rate limiting on auth and model/connection endpoints.</li>
-        <li><strong>Audit:</strong> model, connection, key, benchmark and run activity recorded without key material.</li>
+        <li><strong>Auth:</strong> Google sign-in restricted to <code>@keyvalue.systems</code> (hint plus server-side domain check); sessions in Postgres; roles checked in the service layer; rate limiting on auth, run and model-write endpoints.</li>
+        <li><strong>Audit:</strong> model, benchmark and run activity recorded without key material.</li>
       </ul>
     </section>
 
@@ -375,7 +367,7 @@ flowchart TB
       <h2>Rollout phases</h2>
       <ol>
         <li><strong>Foundation and auth:</strong> k3s deploy skeleton (Postgres, Redis, backend with api + worker as one program, frontend, gateway); Google sign-in restricted to <code>@keyvalue.systems</code>, roles, seeded admins. <em>Demo: sign in as a user and as an admin; see empty screens.</em></li>
-        <li><strong>Connections and models:</strong> encrypted write-only keys, KV LiteLLM and custom connections, exact API type, price/context output limits, connection delete wipes the key. <em>Demo: add, replace and delete a connection; add a model.</em></li>
+        <li><strong>Shared model catalog:</strong> admins add LiteLLM models with exact API type, thinking level, price and token limits; users pick from the catalog. The gateway talks only to KV LiteLLM with one static key. <em>Demo: admin adds a model; a user sees it when starting a run.</em></li>
         <li><strong>Benchmark loading:</strong> register a repo by URL, load and validate the spec, resolve GHCR digests, list benchmarks and challenges (answers stay in Postgres only). <em>Demo: an admin registers a real benchmark repo and sees it ready.</em></li>
         <li><strong>Run path:</strong> per-run namespace and Job, targets, sandbox for all model tools, proxy id with model/endpoint/call-cap checks, egress-proxy with domain allowlist, worker compares the submitted answer, usage saved. <em>Demo: a dummy benchmark image completes a run; the sandbox escape test fails as expected.</em></li>
         <li><strong>Runs UX, comparison and operations:</strong> My/All runs, redacted run detail, cancel single/batch, idempotent start, comparison table with drill-down, audit log, rate limits, stuck-run sweep and crash recovery. <em>Demo: start, cancel and compare two models; audit entries visible.</em></li>

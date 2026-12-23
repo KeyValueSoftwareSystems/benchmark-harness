@@ -61,7 +61,7 @@ mark starting (queued→starting)
 create namespace, quota, policies
 create target Services + Pods; wait for each readiness                [deadline: 5m; poll checks cancel_requested]
 read target Service ClusterIPs; create Secret with TARGET_* and MODEL_CONFIG
-SET proxy:<id> in Redis {runId, connectionId, modelName, apiType, maxCalls}
+SET proxy:<id> in Redis {runId, modelName, apiType, maxCalls}
                                                 (TTL = timeout + 5m + margin)
 create Job (activeDeadlineSeconds = timeout + 5m)
 wait for Pod Running + Ready (readiness = GET /healthz on 8080)     [deadline: 5m; poll checks cancel_requested]
