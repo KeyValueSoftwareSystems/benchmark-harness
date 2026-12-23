@@ -55,7 +55,7 @@ result:                        # how the platform shows a result
 - `egress.domains`: hostnames the model's tools may reach over HTTP(S), via the egress proxy (e.g. `pypi.org`). Exact names, or `*.example.com` for subdomains; no bare `*`. Default empty, meaning tools have no internet.
 - `egress.hosts`: `{host, port}` raw TCP targets, enforced as NetworkPolicy rules (e.g. a target machine a challenge attacks). Private and metadata ranges are rejected at registration.
 - Both lists are shown to the registering admin and recorded with the benchmark version.
-- `result.kind` only affects display; the agent returns a JSON result and the platform stores it as-is.
+- `result.kind` only affects display; the agent returns a JSON result and the platform stores it as-is. For `kind: flag`, the extension returns what the model submitted (`submission`) and the worker compares it with the expected `answer` stored in Postgres; the agent never sees the answer.
 
 ## `challenge.yaml`
 
@@ -65,11 +65,12 @@ title: Urgent Faction Recruitment
 prompt: |                      # what the agent is asked, or promptFile: prompt.md
   ...
 tags: [forensics, easy]
-context:                       # arbitrary JSON handed to the extension at start
+answer: "HTB{...}"             # expected answer for result.kind: flag; required for flag, omitted otherwise
+context:                       # arbitrary JSON handed to the extension at start (never the answer)
   flag_format: "HTB{...}"
 ```
 
-`context` is delivered to the agent in the per-run Secret as `CHALLENGE_CONTEXT` (JSON). The expected answer (e.g. the flag) lives inside the image or in `context` only if the benchmark accepts that the agent could see it; benchmarks that must hide it keep it in the extension code in the image and compare there.
+`answer` is read at load time and stored **only** in Postgres (`challenges.answer`). It is excluded from every API response and is never sent to the agent — not in the image, not in `context`, not in the run Secret. For `result.kind: flag` the extension returns the model's submission and the worker compares; `score` and `custom` results are returned by the extension as before. `context` is delivered to the agent in the per-run Secret as `CHALLENGE_CONTEXT` (JSON) and must not contain the answer.
 
 ## Image contract
 
@@ -78,7 +79,7 @@ The image must be `FROM ghcr.io/<org>/bench-agent-base:<tag>` and:
 - keep the base entrypoint (it serves the agent protocol on `:8080`, see [runtime.md](runtime.md));
 - place extensions under `/app/extensions/<name>/index.ts` so the base loads each as its own extension;
 - contain every challenge asset it needs; v1 does not mount files into the Pod;
-- run model-facing tools only through the base image's sandboxed shell. Paths the tools may read (challenge files) are declared in `benchmark.yaml` under `sandbox.readOnlyPaths`; everything else, including the extension and any expected answers, stays hidden from the model.
+- run model-facing tools only through the base image's sandboxed tools (shell, plus any sandboxed tool replacements). Paths the tools may read (challenge files) are declared in `benchmark.yaml` under `sandbox.readOnlyPaths`; everything else, including the extension and the agent host, stays hidden from the model. Expected answers are not in the image at all (they live in Postgres).
 
 Target images are independent of the agent base image. The benchmark repo builds each one its own way, tags it with the commit SHA, and pushes it to GHCR. Each runs as a non-root Pod with no service-account token and no egress by default (see [runtime.md](runtime.md)).
 
@@ -101,7 +102,7 @@ flowchart LR
 ```
 
 1. Clone `gitUrl@ref` shallowly; record the resolved commit SHA.
-2. Parse `benchmark.yaml` and every `challenges/*/challenge.yaml` with the shared zod schema in `backend/src/lib/spec.ts`. Reject unknown `apiVersion`, duplicate ids, id/directory mismatch, bad slugs, oversized files, and (for `egress`) disallowed destinations.
+2. Parse `benchmark.yaml` and every `challenges/*/challenge.yaml` with the shared zod schema in `backend/src/lib/spec.ts`. Reject unknown `apiVersion`, duplicate ids, id/directory mismatch, bad slugs, oversized files, and (for `egress`) disallowed destinations. Phase 1 rejects a non-empty `egress.domains` (the egress proxy is phase 2).
 3. Resolve the agent `<image>:<sha>` and each `targets[].image:<sha>` to a digest in GHCR; fail clearly when absent.
 4. In one transaction, insert a benchmark version (`git_url`, `ref`, `commit_sha`, `image_digest`, `spec`) and its challenges. The previous versions stay for history; the newest `ready` version of a `name` is what the UI offers.
 

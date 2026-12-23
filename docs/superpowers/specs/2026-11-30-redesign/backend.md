@@ -1,6 +1,6 @@
 # Backend Design
 
-TypeScript ESM on Node with Express 5. One codebase in `backend/`, two entrypoints (`server.ts` for the api, `worker.ts` for BullMQ processors) built into one image.
+TypeScript ESM on Node with Express 5. One codebase in `backend/`, built into one image. In the first release the api and the BullMQ processors run as **one program** (`server.ts` starts Express and mounts the processors in-process, one Deployment); the code keeps the processor setup separate so a later phase can run `worker.ts` as its own Deployment with the api holding no Kubernetes RBAC.
 
 ## Layering: router / service / repo
 
@@ -30,8 +30,8 @@ Dependency rule: routers → services → repos/infra. Nothing imports upward. S
 backend/
   package.json  tsconfig.json  Dockerfile
   src/
-    server.ts            api entrypoint
-    worker.ts            worker entrypoint
+    server.ts            api entrypoint; starts processors in the same process (phase 1)
+    worker.ts            separate worker entrypoint (phase 2 split)
     app.ts               builds the Express app
     container.ts         wires repos, infra, services
     config.ts            env parsing (zod); fails fast
@@ -66,10 +66,11 @@ backend/
 ## Queues (BullMQ)
 
 - One queue `load` (benchmark loading) and one queue per benchmark, `run:<benchmarkName>`, created on demand. Worker `concurrency` per run queue = the `concurrency` of the newest `ready` version of that benchmark name, re-read when a version is registered. Older queued runs of the same name share that queue and limit (accepted; each run still executes its own pinned image digest).
-- BullMQ job payload is only `{runId}`; everything else is read from Postgres. This keeps Redis free of secrets and keeps Postgres authoritative.
-- The run processor is **idempotent** and re-attaches: it names the namespace and Job after the run id, so a retry after a worker crash finds the existing Job instead of creating a second. Long runs: lock duration with automatic renewal, and `maxStalledCount` of 1 so a crashed worker's run is resumed once, then failed.
-- Cancellation: the processor checks `cancel_requested` each poll; the api also removes still-waiting jobs from the queue.
-- Timeout: enforced in Kubernetes (`activeDeadlineSeconds`) and double-checked by the processor deadline.
+- BullMQ job payload is only `{runId}`; everything else is read from Postgres. This keeps Redis free of secrets and keeps Postgres authoritative. The **job id is the run id**, so enqueueing the same run twice is a no-op in BullMQ and a worker can look up the job for a run.
+- Because the run row is saved before the enqueue, a failure between the two (or Redis losing a job) would leave the run `queued` forever. A sweep in the worker covers this: **at startup and every few minutes** it finds unfinished runs in Postgres and checks for a matching BullMQ job. A `queued` run with no job is enqueued again (using the run id); a `starting` or `running` run with no job is marked `error` (the worker that owned it is gone; state recovery by status is in `specs/runtime.md`).
+- The run processor is **idempotent** and re-attaches: it names the namespace and Job after the run id, so a retry after a worker crash finds the existing Job instead of creating a second. On resume it reads the saved run status: `running` means only poll the existing agent, collect the result and clean up (no re-create, no new proxy id, no `POST /run`); `starting` means delete the namespace and mark `error`. Long runs: lock duration with automatic renewal, and `maxStalledCount` of 1 so a crashed worker's run is resumed once, then failed.
+- Cancellation: the processor checks `cancel_requested` while waiting for targets and the Pod, once more before `POST /run`, and each poll; the api also removes still-waiting jobs from the queue.
+- Timeout: `timeoutSeconds` is measured by the processor from the moment the run becomes `running`, so image pull and Pod start do not eat into the model's time. The Kubernetes Job `activeDeadlineSeconds` is a backstop set to `timeoutSeconds` plus the startup allowance (5m), and the proxy id / egress TTLs are sized to match.
 
 ## Run execution (`runExecutor`)
 
