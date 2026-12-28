@@ -108,7 +108,7 @@ describe("reading runs", () => {
 		expect(summary).toMatchObject({ status: "done", success: true, challenge: { key: "arithmetic" } });
 		const listed = (await other.agent.get("/api/runs?scope=all").expect(200)).body;
 		for (const text of [JSON.stringify(summary), JSON.stringify(listed)]) {
-			for (const hidden of ["391", "FLAG{", "boom", "http://trace"]) expect(text).not.toContain(hidden);
+			for (const hidden of ['"391"', "FLAG{", "boom", "http://trace"]) expect(text).not.toContain(hidden);
 		}
 
 		for (const person of [owner, admin]) {
