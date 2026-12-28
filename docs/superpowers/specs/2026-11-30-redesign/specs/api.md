@@ -69,3 +69,5 @@ Per-user limits on `POST /runs` and per-admin limits on model writes; per-IP on 
 - `POST /runs` is idempotent on `requestId` (from the frontend, which also disables the button while a start is in flight).
 - `GET /compare` is a single query over `runs` owned by the backend (no separate reports service in the first release); the UI drill-down links to `GET /runs` with the same filters.
 - There is no `/register` endpoint and no agent-facing API on the backend; see [runtime.md](runtime.md). Trace links are included (owner/admin); the UI waterfall chart is deferred.
+
+The backend serves Swagger UI for these routes at `/docs` (no sign-in; calls made from it use the session cookie).
