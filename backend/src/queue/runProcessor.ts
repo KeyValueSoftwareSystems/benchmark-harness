@@ -1,10 +1,10 @@
-import { Worker } from "bullmq";
+import { DelayedError, Worker } from "bullmq";
 import type { Config } from "../config.ts";
 import { runJobSchema, runQueueName } from "../contracts/queue.ts";
 import { log } from "../lib/log.ts";
 import type { Services } from "../services/index.ts";
 
-export function startRunProcessor(config: Config, services: Services, { syncMs = 5000 }: { syncMs?: number } = {}) {
+export function startRunProcessor(config: Config, services: Services, { syncMs = 5000, retryMs = 2000 }: { syncMs?: number; retryMs?: number } = {}) {
 	const workers = new Map<string, Worker>();
 	let closed = false;
 
@@ -19,7 +19,11 @@ export function startRunProcessor(config: Config, services: Services, { syncMs =
 			}
 			const worker = new Worker(
 				runQueueName(name),
-				(job) => services.runExecutor.execute(runJobSchema.parse(job.data).runId),
+				async (job, token) => {
+					if ((await services.runExecutor.execute(runJobSchema.parse(job.data).runId)) !== "full") return;
+					await job.moveToDelayed(Date.now() + retryMs, token);
+					throw new DelayedError();
+				},
 				{ connection: { url: config.REDIS_URL, maxRetriesPerRequest: null }, concurrency },
 			);
 			worker.on("error", (error) => log.warn("run worker error", { benchmark: name, error }));

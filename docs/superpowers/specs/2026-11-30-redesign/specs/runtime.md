@@ -162,7 +162,7 @@ Kubernetes constraints to settle during the build (my analysis, not yet verified
 
 ## Concurrency and capacity
 
-Per-benchmark concurrency from the spec, enforced by the concurrency of that benchmark's BullMQ run queue. A global cap (`MAX_CONCURRENT_RUNS`, default from node capacity) is enforced by **counting runs that are `starting` or `running` in Postgres** (there is no separate Redis counter, so a crashed worker cannot leak a slot forever); the worker checks the count under a Postgres advisory lock before moving `queued → starting`, and if at the cap retries the job with a delay. Quota rejections surface as a `starting` retry with backoff, not a failure.
+Per-benchmark concurrency from the spec, enforced by the concurrency of that benchmark's BullMQ run queue. A global cap (`MAX_CONCURRENT_RUNS`, default 2; raise it with node capacity) is enforced by **counting runs that are `starting` or `running` in Postgres** (there is no separate Redis counter, so a crashed worker cannot leak a slot forever); the worker checks the count under a Postgres advisory lock before moving `queued → starting`, and if at the cap retries the job with a delay. Quota rejections surface as a `starting` retry with backoff, not a failure.
 
 ## Local development
 

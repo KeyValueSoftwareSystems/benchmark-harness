@@ -52,13 +52,14 @@ afterEach(() => {
 	modelCalls = 0;
 });
 
-function setup(runner: Runner = createFakeRunner()) {
+function setup(runner: Runner = createFakeRunner(), env: Record<string, string> = {}) {
 	const config = loadConfig({
 		DATABASE_URL: test.url,
 		REDIS_URL: redisUrl,
 		BETTER_AUTH_SECRET: "x".repeat(32),
 		BETTER_AUTH_URL: "http://localhost:3000",
 		GATEWAY_URL: gatewayUrl,
+		...env,
 	});
 	const inputs: RunInput[] = [];
 	const spied: Runner = {
@@ -226,5 +227,40 @@ describe("run execution", () => {
 		await executor.execute(runId);
 		expect((await row(runId)).status).toBe("error");
 		expect(inputs).toHaveLength(0);
+	});
+
+	it("never lets more than the cap be claimed, even all at once", async () => {
+		const repo = createRepos(test.db).runState;
+		const seeded = await Promise.all([seedRun(test.db), seedRun(test.db), seedRun(test.db)]);
+		const claims = await Promise.all(seeded.map(({ runId }) => repo.claim(runId, 2)));
+		expect(claims.sort()).toEqual(["claimed", "claimed", "full"]);
+		await test.db.updateTable("runs").set({ status: "cancelled" }).where("status", "in", ["queued", "starting"]).execute();
+	});
+
+	it("keeps a run queued at the cap, and runs it when a slot frees up, across benchmarks", async () => {
+		const { runner } = idleRunner();
+		const busy = setup(runner, { MAX_CONCURRENT_RUNS: "1" });
+		const first = await seedRun(test.db);
+		const running = busy.executor.execute(first.runId);
+		await vi.waitFor(async () => expect((await busy.row(first.runId)).status).toBe("running"));
+
+		const { config, executor, row } = setup(createFakeRunner(), { MAX_CONCURRENT_RUNS: "1" });
+		const second = await seedRun(test.db);
+		expect(await executor.execute(second.runId)).toBe("full");
+		const queue = createQueue(redisUrl);
+		const processor = startRunProcessor(config, { runExecutor: executor } as unknown as Services, { syncMs: 50, retryMs: 50 });
+		try {
+			await queue.enqueueRun(second.benchmark, second.runId);
+			await new Promise((resolve) => setTimeout(resolve, 500));
+			expect((await row(second.runId)).status).toBe("queued");
+			await requestCancel(first.runId);
+			await running;
+			await vi.waitFor(async () => expect((await row(second.runId)).status).toBe("done"), { timeout: 10_000 });
+		} finally {
+			await processor.close();
+			const raw = new Queue(runQueueName(second.benchmark), { connection: { url: redisUrl } });
+			await raw.obliterate({ force: true });
+			await Promise.all([raw.close(), queue.close()]);
+		}
 	});
 });

@@ -76,7 +76,7 @@ Needs: the LiteLLM URL, key and model name. The Google OAuth client is requested
 ## After the 29th
 
 - [ ] Crash recovery: resume `running`, fail `starting`, re-enqueue lost jobs, no second proxy id
-- [ ] Global run cap and timeout
+- [x] Global run cap (`MAX_CONCURRENT_RUNS`, default 2) and timeout
 - [ ] Gateway graceful drain: open streams finish, new calls get 503
 - [x] `GET /compare`
 - [ ] Rate limits (429 with `Retry-After`)

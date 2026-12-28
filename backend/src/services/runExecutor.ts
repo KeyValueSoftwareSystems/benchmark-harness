@@ -31,7 +31,8 @@ export function createRunExecutor(
 		}
 	}
 
-	async function execute(runId: string): Promise<void> {
+	/** "full" leaves the run queued for the caller to retry. */
+	async function execute(runId: string): Promise<"full" | void> {
 		const run = await runs.load(runId);
 		if (!run) return log.warn("run not found", { runId });
 		// shortcut: a run left by a dead worker is failed, not resumed; add re-attach with the real runner.
@@ -41,7 +42,8 @@ export function createRunExecutor(
 			await runs.transition(runId, ["queued"], { status: "cancelled", finished_at: new Date() });
 			return;
 		}
-		if (!(await runs.transition(runId, ["queued"], { status: "starting" }))) return;
+		const claim = await runs.claim(runId, config.MAX_CONCURRENT_RUNS);
+		if (claim !== "claimed") return claim === "full" ? claim : undefined;
 
 		const proxyId = randomBytes(16).toString("base64url");
 		let agent: Agent | undefined;

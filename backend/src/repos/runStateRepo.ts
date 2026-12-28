@@ -1,4 +1,4 @@
-import type { Updateable } from "kysely";
+import { sql, type Updateable } from "kysely";
 import type { Database, RunStatus } from "../db/schema.ts";
 import type { Db } from "../db/kysely.ts";
 
@@ -23,6 +23,27 @@ export function createRunStateRepo(db: Db) {
 				])
 				.where("runs.id", "=", runId)
 				.executeTakeFirst();
+		},
+
+		/** queued → starting, unless `cap` runs are already active. */
+		claim(runId: string, cap: number): Promise<"claimed" | "full" | "gone"> {
+			return db.transaction().execute(async (trx) => {
+				// Workers count and claim one at a time, or two could take the last slot.
+				await sql`select pg_advisory_xact_lock(hashtextextended('run-cap', 0))`.execute(trx);
+				const { active } = await trx
+					.selectFrom("runs")
+					.select((eb) => eb.fn.countAll<string>().as("active"))
+					.where("status", "in", ["starting", "running"])
+					.executeTakeFirstOrThrow();
+				if (Number(active) >= cap) return "full";
+				const updated = await trx
+					.updateTable("runs")
+					.set({ status: "starting" })
+					.where("id", "=", runId)
+					.where("status", "=", "queued")
+					.executeTakeFirst();
+				return updated.numUpdatedRows > 0n ? "claimed" : "gone";
+			});
 		},
 
 		/** False when the run was no longer in an expected state. */

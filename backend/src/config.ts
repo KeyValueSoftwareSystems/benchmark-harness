@@ -18,6 +18,7 @@ const schema = z.object({
 		.transform((list) => list.split(",").map((email) => email.trim().toLowerCase()).filter(Boolean))
 		.pipe(z.array(z.email())),
 	GATEWAY_URL: z.url({ protocol: /^https?$/ }),
+	MAX_CONCURRENT_RUNS: z.coerce.number().int().positive().default(2),
 	PROXY_MAX_CALLS: z.coerce.number().int().positive().default(200),
 	GIT_TOKEN: optional,
 	// "https:file" and "fake" are for local runs without a real benchmark repo or image.

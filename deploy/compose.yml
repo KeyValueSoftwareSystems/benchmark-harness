@@ -50,6 +50,7 @@ services:
       GIT_TOKEN: ${GIT_TOKEN:-}
       GIT_PROTOCOLS: https:file
       REGISTRY: fake
+      MAX_CONCURRENT_RUNS: ${MAX_CONCURRENT_RUNS:-}
     ports: ["127.0.0.1:${BACKEND_PORT:-3100}:3000"]
     depends_on:
       postgres: { condition: service_healthy }
