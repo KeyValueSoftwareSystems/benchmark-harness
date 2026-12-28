@@ -1,17 +1,24 @@
-import express, { type Express } from "express";
+import express, { type Express, type RequestHandler, type Router } from "express";
+import { requireSession, type SessionResolver } from "./contracts/session.ts";
 import { notFound } from "./lib/errors.ts";
 import { errorHandler } from "./middleware/errorHandler.ts";
 import { createHealthRouter, type ReadyChecks } from "./routers/health.ts";
 
 export interface AppDeps {
 	checks: ReadyChecks;
+	authHandler?: RequestHandler;
+	resolveSession?: SessionResolver;
+	routers?: Router[];
 }
 
-export function createApp(deps: AppDeps): Express {
+export function createApp({ checks, authHandler, resolveSession = async () => null, routers = [] }: AppDeps): Express {
 	const app = express();
 	app.disable("x-powered-by");
-	app.use(createHealthRouter(deps.checks));
+	app.use(createHealthRouter(checks));
+	// better-auth reads the raw body, so it must come before express.json().
+	if (authHandler) app.all("/api/auth/*splat", authHandler);
 	app.use(express.json({ limit: "1mb" }));
+	app.use("/api", requireSession(resolveSession), ...routers);
 	app.use(() => {
 		throw notFound("Route");
 	});
