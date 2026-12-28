@@ -20,6 +20,13 @@ export const openapi = {
 		"/healthz": { get: op("health", "Process is up", { security: [] }) },
 		"/readyz": { get: op("health", "Postgres and Redis are reachable", { security: [] }) },
 		"/api/me": { get: op("users", "The signed-in user") },
+		"/api/admin/users": { get: op("admin", "List users (admin)") },
+		"/api/admin/users/{id}/role": {
+			put: op("admin", "Change a role (admin)", {
+				parameters: [path()],
+				requestBody: body(object({ role: { type: "string", enum: ["user", "admin"] } }, ["role"]), { role: "admin" }),
+			}),
+		},
 		"/api/models": {
 			get: op("models", "List models", { parameters: [query("archived", { type: "string", enum: ["1"] })] }),
 			post: op("models", "Add a model (admin)", {
