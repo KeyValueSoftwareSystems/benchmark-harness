@@ -27,6 +27,18 @@ export const openapi = {
 				requestBody: body(object({ role: { type: "string", enum: ["user", "admin"] } }, ["role"]), { role: "admin" }),
 			}),
 		},
+		"/api/admin/audit": {
+			get: op("admin", "Audit log, newest first (admin)", {
+				parameters: [
+					query("actor", id),
+					query("action", text),
+					query("from", { type: "string", format: "date-time" }),
+					query("to", { type: "string", format: "date-time" }),
+					query("cursor", id),
+					query("limit", { type: "integer", minimum: 1, maximum: 200, default: 50 }),
+				],
+			}),
+		},
 		"/api/models": {
 			get: op("models", "List models", { parameters: [query("archived", { type: "string", enum: ["1"] })] }),
 			post: op("models", "Add a model (admin)", {

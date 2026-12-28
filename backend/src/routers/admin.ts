@@ -19,5 +19,8 @@ export function createAdminRouter(services: Services): Router {
 		const { role } = roleChange.parse(req.body);
 		res.json(await services.user.setRole(sessionOf(req), z.uuid().parse(req.params.id), role));
 	});
+	router.get("/admin/audit", async (req, res) => {
+		res.json(await services.audit.list(req.query));
+	});
 	return router;
 }

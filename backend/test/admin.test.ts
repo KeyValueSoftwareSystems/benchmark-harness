@@ -32,3 +32,18 @@ describe("users and roles", () => {
 		await setRole(user.userId, "root").expect(400);
 	});
 });
+
+describe("audit log", () => {
+	it("is admin only, filterable and paged without gaps", async () => {
+		await user.agent.get("/api/admin/audit").expect(403);
+		const all = await admin.agent.get("/api/admin/audit?action=user.role_change").expect(200);
+		expect(all.body.items.length).toBeGreaterThanOrEqual(2);
+		const mine = await admin.agent.get(`/api/admin/audit?actor=${admin.userId}&limit=1`).expect(200);
+		expect(mine.body.items[0]).toMatchObject({ actorName: expect.any(String), action: "user.role_change", meta: { role: "user" } });
+		const next = await admin.agent.get(`/api/admin/audit?actor=${admin.userId}&limit=1&cursor=${mine.body.nextCursor}`).expect(200);
+		expect(next.body.items[0].meta).toEqual({ role: "admin" });
+		const future = await admin.agent.get("/api/admin/audit?from=2999-01-01T00:00:00Z").expect(200);
+		expect(future.body.items).toEqual([]);
+		await admin.agent.get("/api/admin/audit?from=yesterday").expect(400);
+	});
+});
