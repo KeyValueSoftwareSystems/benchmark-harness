@@ -46,6 +46,8 @@ Agent-readiness (`createAgent` bridge) is **deferred to phase 2**: there is no f
 
 ## Screens
 
+UI mockup (proposal, sample data): https://claude.ai/artifact/3V3yTLwjzmhMnVwPTaYo2C
+
 ```mermaid
 flowchart TD
   L[Login] --> S[Shell with user menu]
