@@ -23,7 +23,6 @@ const schema = z.object({
 	// "https:file" and "fake" are for local runs without a real benchmark repo or image.
 	GIT_PROTOCOLS: z.enum(["https", "https:file"]).default("https"),
 	REGISTRY: z.enum(["ghcr", "fake"]).default("ghcr"),
-	LITELLM_BASE_URL: z.url({ protocol: /^https?$/ }).optional(),
 	NETRA_TRACE_BASE_URL: z.url().optional(),
 });
 

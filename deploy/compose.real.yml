@@ -1,9 +1,6 @@
 # Calls the real KV LiteLLM and costs money:
 #   docker compose -f deploy/compose.yml -f deploy/compose.real.yml up -d --build --wait
 services:
-  backend:
-    environment:
-      LITELLM_BASE_URL: ${LITELLM_BASE_URL:?set it in deploy/.env}
   gateway:
     environment:
       LITELLM_BASE_URL: ${LITELLM_BASE_URL:?set it in deploy/.env}
