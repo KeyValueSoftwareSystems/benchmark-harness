@@ -6,6 +6,7 @@ import { settingsSnapshotSchema } from "../contracts/settings.ts";
 import type { RunStatus } from "../db/schema.ts";
 import { type Agent, agentResultSchema } from "../infra/runner.ts";
 import { log } from "../lib/log.ts";
+import { benchmarkSpecSchema } from "../lib/spec.ts";
 import type { ServiceDeps } from "./deps.ts";
 
 // Image pull and agent start do not count against the model's time.
@@ -13,11 +14,8 @@ const STARTUP_ALLOWANCE_SECONDS = 300;
 const TTL_MARGIN_SECONDS = 60;
 const MAX_ERROR_CHARS = 2000;
 
-const specSchema = z.object({
-	concurrency: z.number().int().positive().default(1),
-	timeoutSeconds: z.number().int().positive(),
-	result: z.object({ kind: z.enum(["flag", "score", "custom"]) }),
-});
+// Only what the worker reads, and lenient about the rest: rows may predate newer spec fields.
+const specSchema = z.object(benchmarkSpecSchema.pick({ concurrency: true, timeoutSeconds: true, result: true }).shape);
 
 const ACTIVE: RunStatus[] = ["starting", "running"];
 
