@@ -1,7 +1,6 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Queue } from "bullmq";
-import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadConfig } from "../src/config.ts";
 import { LOAD_QUEUE } from "../src/contracts/queue.ts";
@@ -11,7 +10,7 @@ import { createSampleRepo, createTestApp } from "./support/app.ts";
 
 let app: Awaited<ReturnType<typeof createTestApp>>;
 let repo: ReturnType<typeof createSampleRepo>;
-let admin: Awaited<ReturnType<typeof app.addUser>>;
+let admin: Awaited<ReturnType<typeof app.signIn>>;
 let user: typeof admin;
 
 beforeAll(async () => {
@@ -20,21 +19,21 @@ beforeAll(async () => {
 	await jobs.obliterate({ force: true });
 	await jobs.close();
 	repo = createSampleRepo();
-	admin = await app.addUser("admin");
-	user = await app.addUser("user");
+	admin = await app.signIn("admin");
+	user = await app.signIn("user");
 });
 afterAll(async () => {
 	repo.remove();
 	await app.close();
 });
 
-const register = (ref = "main") => request(app.as(admin)).post("/api/benchmarks").send({ gitUrl: repo.url, ref });
-const status = async (id: string) => (await request(app.as(admin)).get(`/api/benchmarks/${id}/status`).expect(200)).body;
+const register = (ref = "main") => admin.agent.post("/api/benchmarks").send({ gitUrl: repo.url, ref });
+const status = async (id: string) => (await admin.agent.get(`/api/benchmarks/${id}/status`).expect(200)).body;
 
 describe("benchmarks", () => {
 	it("only lets admins register or read load status", async () => {
-		await request(app.as(user)).post("/api/benchmarks").send({ gitUrl: repo.url, ref: "main" }).expect(403);
-		await request(app.as(user)).get(`/api/benchmarks/${user.userId}/status`).expect(403);
+		await user.agent.post("/api/benchmarks").send({ gitUrl: repo.url, ref: "main" }).expect(403);
+		await user.agent.get(`/api/benchmarks/${user.userId}/status`).expect(403);
 	});
 
 	it.each([
@@ -42,7 +41,7 @@ describe("benchmarks", () => {
 		["a non-https URL", { gitUrl: "ssh://example.com/r.git", ref: "main" }],
 		["an option as ref", { gitUrl: "https://example.com/r.git", ref: "--upload-pack=x" }],
 	])("rejects %s", async (_name, body) => {
-		await request(app.as(admin)).post("/api/benchmarks").send(body).expect(400);
+		await admin.agent.post("/api/benchmarks").send(body).expect(400);
 	});
 
 	it("loads a repository through the queue and reloading the commit is idempotent", async () => {
@@ -56,9 +55,9 @@ describe("benchmarks", () => {
 		expect(again.body.id).toBe(created.body.id);
 		await app.services.benchmark.load(created.body.id);
 
-		const list = await request(app.as(user)).get("/api/benchmarks").expect(200);
+		const list = await user.agent.get("/api/benchmarks").expect(200);
 		expect(list.body.items).toHaveLength(1);
-		const detail = await request(app.as(user)).get(`/api/benchmarks/${created.body.id}`).expect(200);
+		const detail = await user.agent.get(`/api/benchmarks/${created.body.id}`).expect(200);
 		expect(detail.body.challenges.map((item: { key: string }) => item.key)).toEqual(["arithmetic", "secret-file"]);
 		expect(Object.keys(detail.body.challenges[0]).sort()).toEqual(["id", "key", "prompt", "tags", "title"]);
 
@@ -74,12 +73,12 @@ describe("benchmarks", () => {
 		const created = await register().expect(202);
 		await app.services.benchmark.load(created.body.id);
 		expect(await status(created.body.id)).toMatchObject({ status: "failed", error: expect.stringContaining("apiVersion") });
-		await request(app.as(user)).get(`/api/benchmarks/${created.body.id}`).expect(404);
+		await user.agent.get(`/api/benchmarks/${created.body.id}`).expect(404);
 
 		const retried = await register().expect(202);
 		expect(retried.body.id).toBe(created.body.id);
 		expect(await status(created.body.id)).toMatchObject({ status: "loading", error: null });
-		const list = await request(app.as(user)).get("/api/benchmarks").expect(200);
+		const list = await user.agent.get("/api/benchmarks").expect(200);
 		expect(list.body.items[0].commitSha).toBe(repo.sha);
 	});
 

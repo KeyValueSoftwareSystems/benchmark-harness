@@ -1,11 +1,11 @@
 import { type Request, Router } from "express";
+import { assertAdmin } from "../auth/session.ts";
 import { sessionOf } from "../contracts/session.ts";
-import { forbidden } from "../lib/errors.ts";
 import type { Services } from "../services/index.ts";
 
 function adminId(req: Request): string {
 	const session = sessionOf(req);
-	if (session.role !== "admin") throw forbidden();
+	assertAdmin(session);
 	return session.userId;
 }
 

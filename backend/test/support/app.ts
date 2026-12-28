@@ -9,7 +9,7 @@ import { createContainer } from "../../src/container.ts";
 import type { Role } from "../../src/contracts/session.ts";
 import { createTestDb } from "./db.ts";
 import { redisUrl } from "./env.ts";
-import { sessionAs } from "./session.ts";
+import { signInWithGoogle } from "./google.ts";
 
 /** A wired app on its own database and Redis index, so the running stack never takes the jobs. */
 export async function createTestApp(redisIndex: number) {
@@ -22,23 +22,24 @@ export async function createTestApp(redisIndex: number) {
 		GATEWAY_URL: "http://gateway:3000",
 		GIT_PROTOCOLS: "https:file",
 		REGISTRY: "fake",
-		LITELLM_BASE_URL: "http://litellm:4000",
+		GOOGLE_CLIENT_ID: "test-client",
+		GOOGLE_CLIENT_SECRET: "test-secret",
+		ADMIN_EMAILS: "boss@keyvalue.systems",
 	});
 	const container = createContainer(config);
-	const addUser = async (role: Role) => {
-		const { id } = await test.db
-			.insertInto("user")
-			.values({ name: role, email: `${role}-${Math.random()}@example.com`, emailVerified: true, role })
-			.returning("id")
-			.executeTakeFirstOrThrow();
-		return { userId: id, role };
+	const app = createApp(container.app);
+	/** Signs in through the real Google flow; `agent` carries the session cookie. */
+	const signIn = async (role: Role, name: string = role) => {
+		const email = role === "admin" ? "boss@keyvalue.systems" : `${name}@keyvalue.systems`;
+		const { agent } = await signInWithGoogle(app, { email, email_verified: true, hd: "keyvalue.systems" });
+		const me = await agent.get("/api/me").expect(200);
+		return { agent, userId: me.body.id as string };
 	};
-	const as = (session: { userId: string; role: Role }) => createApp({ ...container.app, resolveSession: sessionAs(session) });
 	const close = async () => {
 		await container.close();
 		await test.drop();
 	};
-	return { ...container, db: test.db, config, addUser, as, close };
+	return { ...container, db: test.db, config, signIn, close };
 }
 
 /** The sample benchmark as a local git repository. */
