@@ -1,0 +1,6 @@
+id: arithmetic
+title: Arithmetic
+prompt: |
+  What is 17 * 23? Submit only the number.
+tags: [easy]
+answer: "391"

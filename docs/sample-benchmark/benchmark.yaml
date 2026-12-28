@@ -1,0 +1,17 @@
+# Copy this directory to the root of its own git repository.
+apiVersion: harness/v1
+name: sample
+title: Sample benchmark
+description: Two small challenges that show the layout.
+image: ghcr.io/keyvalue/bench-sample
+concurrency: 2
+timeoutSeconds: 600
+resources: { cpu: "1", memory: 1Gi }
+egress:
+  domains: []
+  hosts: []
+sandbox:
+  readOnlyPaths: [/challenge]
+  unshareNet: true
+result:
+  kind: flag

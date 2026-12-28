@@ -1,0 +1,7 @@
+id: secret-file
+title: Secret file
+promptFile: prompt.md
+tags: [files, easy]
+answer: "FLAG{read_the_file}"
+context:
+  flag_format: "FLAG{...}"
