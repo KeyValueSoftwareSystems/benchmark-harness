@@ -18,6 +18,10 @@ export function createBenchmarksRouter({ benchmark }: Services): Router {
 		const row = await benchmark.register(req.body, adminId(req));
 		res.status(row.status === "loading" ? 202 : 200).json(row);
 	});
+	router.post("/benchmarks/:id/refresh", async (req, res) => {
+		const row = await benchmark.refresh(req.params.id, req.body, adminId(req));
+		res.status(row.status === "loading" ? 202 : 200).json(row);
+	});
 	router.get("/benchmarks/:id", async (req, res) => {
 		res.json(await benchmark.get(req.params.id));
 	});

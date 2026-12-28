@@ -82,6 +82,16 @@ describe("benchmarks", () => {
 		expect(list.body.items[0].commitSha).toBe(repo.sha);
 	});
 
+	it("refreshes to a new commit from the same URL", async () => {
+		const sha = repo.commit();
+		const first = (await user.agent.get("/api/benchmarks").expect(200)).body.items[0];
+		await user.agent.post(`/api/benchmarks/${first.id}/refresh`).expect(403);
+		const fresh = await admin.agent.post(`/api/benchmarks/${first.id}/refresh`).expect(202);
+		expect(fresh.body.commitSha).toBe(sha);
+		expect(fresh.body.id).not.toBe(first.id);
+		await admin.agent.post(`/api/benchmarks/${first.id}/refresh`).send({ ref: "nope" }).expect(400);
+	});
+
 	it("rejects a ref that does not exist", async () => {
 		await register("nope").expect(400);
 	});

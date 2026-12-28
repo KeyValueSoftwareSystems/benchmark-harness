@@ -48,7 +48,7 @@ export function createBenchmarkService({ config, db, repos, queue, git, registry
 		}
 	};
 
-	return {
+	const service = {
 		async register(input: unknown, actorUserId: string) {
 			const { gitUrl, ref } = registerSchema.parse(input);
 			const sha = isCommitSha(ref) ? ref : await git.resolve(gitUrl, ref);
@@ -68,6 +68,13 @@ export function createBenchmarkService({ config, db, repos, queue, git, registry
 			// Also when it was already loading: a lost job is recovered by registering again.
 			if (row.status === "loading") await queue.enqueueLoad(row.id);
 			return summary(row);
+		},
+
+		/** A new version from the same URL; without a ref, the one registered before. */
+		async refresh(id: string, input: unknown, actorUserId: string) {
+			const { ref } = z.strictObject({ ref: z.string().optional() }).parse(input ?? {});
+			const row = await find(id);
+			return service.register({ gitUrl: row.git_url, ref: ref ?? row.ref }, actorUserId);
 		},
 
 		/** Run by the load worker. Does nothing unless the row is still loading. */
@@ -107,4 +114,5 @@ export function createBenchmarkService({ config, db, repos, queue, git, registry
 			return { id: row.id, status: row.status, error: row.load_error, egress };
 		},
 	};
+	return service;
 }

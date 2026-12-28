@@ -73,6 +73,12 @@ export const openapi = {
 			}),
 		},
 		"/api/benchmarks/{id}": { get: op("benchmarks", "A ready benchmark and its challenges", { parameters: [path()] }) },
+		"/api/benchmarks/{id}/refresh": {
+			post: op("benchmarks", "Register a new version from the same URL (admin)", {
+				parameters: [path()],
+				requestBody: body(object({ ref: text }, []), { ref: "main" }),
+			}),
+		},
 		"/api/benchmarks/{id}/status": { get: op("benchmarks", "Load status and error (admin)", { parameters: [path()] }) },
 		"/api/runs": {
 			get: op("runs", "List runs", {
