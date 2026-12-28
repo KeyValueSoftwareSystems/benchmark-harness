@@ -53,7 +53,7 @@ result:                        # how the platform shows a result
 - `image` (and each `targets[].image`) is a repository. The platform resolves the tag **to the commit SHA that was cloned** (the CI template tags images with `github.sha`) and pins the digest. This avoids a spec that has to name its own commit.
 - `targets` are spun up per run inside the run's own namespace and reachable only by that run's agent (see [runtime.md](runtime.md)). Each target image follows the same CI/pinning convention as the agent image; the agent reaches it at `TARGET_<NAME>_HOST:TARGET_<NAME>_PORT`.
 - `egress.domains`: hostnames the model's tools may reach over HTTP(S), via the egress proxy (e.g. `pypi.org`). Exact names, or `*.example.com` for subdomains; no bare `*`. Default empty, meaning tools have no internet.
-- `egress.hosts`: `{host, port}` raw TCP targets, enforced as NetworkPolicy rules (e.g. a target machine a challenge attacks). Private and metadata ranges are rejected at registration.
+- `egress.hosts`: `{host, port}` raw TCP targets, enforced as NetworkPolicy rules (e.g. a target machine a challenge attacks). `host` must be a public IP address (a name could be repointed); private and metadata ranges are rejected at registration.
 - Both lists are shown to the registering admin and recorded with the benchmark version.
 - `result.kind` only affects display; the agent returns a JSON result and the platform stores it as-is. For `kind: flag`, the extension returns what the model submitted (`submission`) and the worker compares it with the expected `answer` stored in Postgres; the agent never sees the answer.
 
