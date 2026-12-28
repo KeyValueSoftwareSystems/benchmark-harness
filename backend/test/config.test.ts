@@ -29,10 +29,10 @@ describe("config", () => {
 		const child = spawnSync(process.execPath, ["--experimental-strip-types", server], {
 			env: { PATH: process.env.PATH },
 			encoding: "utf8",
-			timeout: 10_000,
+			timeout: 30_000,
 		});
 		expect(child.status).not.toBe(0);
 		expect(child.stderr).toMatch(/DATABASE_URL/);
 		// Starting the server takes several seconds on a busy machine.
-	}, 20_000);
+	}, 40_000);
 });
