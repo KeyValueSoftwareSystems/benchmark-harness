@@ -66,6 +66,40 @@ export function createRunRepo(db: Db) {
 			if (cursor) query = query.where(sql<boolean>`(runs.queued_at, runs.id) < (select queued_at, id from runs where id = ${cursor})`);
 			return query.execute();
 		},
+		/** Totals per model, benchmark version and challenge over finished runs; cancelled ones say nothing about a model. */
+		totals(benchmarkIds: string[], modelId?: string) {
+			let query = db
+				.selectFrom("runs")
+				.innerJoin("models", "models.id", "runs.model_id")
+				.innerJoin("benchmarks", "benchmarks.id", "runs.benchmark_id")
+				.innerJoin("challenges", "challenges.id", "runs.challenge_id")
+				.select([
+					"runs.model_id as modelId",
+					"models.model_name as modelName",
+					"runs.benchmark_id as benchmarkId",
+					"benchmarks.name as benchmarkName",
+					"benchmarks.title as benchmarkTitle",
+					"benchmarks.commit_sha as commitSha",
+					"challenges.key as challengeKey",
+					"challenges.title as challengeTitle",
+					sql<number>`count(*)::int`.as("runs"),
+					sql<number>`count(*) filter (where runs.result->>'success' = 'true')::int`.as("passed"),
+					// Runs that failed before reporting a cost or duration are left out of those averages.
+					sql<number>`count(runs.cost_usd)::int`.as("costed"),
+					sql<number>`coalesce(sum(runs.cost_usd), 0)::float8`.as("cost"),
+					sql<number>`count(runs.duration_ms)::int`.as("timed"),
+					sql<number>`coalesce(sum(runs.duration_ms), 0)::float8`.as("duration"),
+				])
+				.where("runs.status", "in", ["done", "error", "timeout"])
+				.where("runs.benchmark_id", "in", benchmarkIds)
+				.groupBy(["runs.model_id", "models.model_name", "runs.benchmark_id", "benchmarks.id", "challenges.id"])
+				.orderBy("models.model_name")
+				.orderBy("benchmarks.name")
+				.orderBy("runs.benchmark_id")
+				.orderBy("challenges.key");
+			if (modelId) query = query.where("runs.model_id", "=", modelId);
+			return query.execute();
+		},
 		/** Flags unfinished runs and ends those no worker has started. Returns the ids of both. */
 		async cancel(ids: string[], trx: Db = db): Promise<{ affected: string[]; ended: string[] }> {
 			const affected = await trx

@@ -26,6 +26,32 @@ const listSchema = z.object({
 	limit: z.coerce.number().int().min(1).max(200).default(50),
 });
 
+const compareSchema = z.object({
+	// Express gives a string for one value and an array for a repeated one.
+	benchmarkId: z.preprocess((value) => (typeof value === "string" ? [value] : value), z.array(z.uuid()).min(1).max(50)),
+	modelId: z.uuid().optional(),
+});
+
+interface Totals {
+	runs: number;
+	passed: number;
+	costed: number;
+	cost: number;
+	timed: number;
+	duration: number;
+}
+
+const rates = (rows: Totals[]) => {
+	const sum = (field: keyof Totals) => rows.reduce((total, row) => total + row[field], 0);
+	const average = (total: keyof Totals, count: keyof Totals) => (sum(count) === 0 ? null : sum(total) / sum(count));
+	return {
+		runCount: sum("runs"),
+		passRate: average("passed", "runs"),
+		avgCostUsd: average("cost", "costed"),
+		avgDurationMs: average("duration", "timed"),
+	};
+};
+
 export function createRunService({ db, repos, queue, audit }: ServiceDeps) {
 	type Run = NonNullable<Awaited<ReturnType<typeof repos.run.find>>>;
 	type Request = NonNullable<Awaited<ReturnType<typeof repos.run.findRequest>>>;
@@ -135,6 +161,27 @@ export function createRunService({ db, repos, queue, audit }: ServiceDeps) {
 			const rows = await repos.run.list({ ...filter, userId: scope === "mine" ? session.userId : undefined, limit: limit + 1 });
 			const items = rows.slice(0, limit);
 			return { items: items.map(summary), nextCursor: rows.length > limit ? items.at(-1)!.id : null };
+		},
+
+		async compare(query: unknown) {
+			const { benchmarkId, modelId } = compareSchema.parse(query);
+			const rows = await repos.run.totals(benchmarkId, modelId);
+			const groups = new Map<string, typeof rows>();
+			for (const row of rows) {
+				const key = `${row.modelId} ${row.benchmarkId}`;
+				groups.set(key, [...(groups.get(key) ?? []), row]);
+			}
+			return {
+				items: [...groups.values()].map((group) => {
+					const first = group[0]!;
+					return {
+						model: { id: first.modelId, name: first.modelName },
+						benchmark: { id: first.benchmarkId, name: first.benchmarkName, title: first.benchmarkTitle, commitSha: first.commitSha },
+						...rates(group),
+						challenges: group.map((row) => ({ key: row.challengeKey, title: row.challengeTitle, ...rates([row]) })),
+					};
+				}),
+			};
 		},
 
 		async get(id: string, session: Session) {

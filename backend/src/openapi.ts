@@ -97,6 +97,11 @@ export const openapi = {
 				),
 			}),
 		},
+		"/api/compare": {
+			get: op("runs", "Pass rate, cost and time per model and benchmark", {
+				parameters: [{ ...query("benchmarkId", { type: "array", items: id }), required: true }, query("modelId", id)],
+			}),
+		},
 		"/api/runs/{id}": { get: op("runs", "One run; details for its owner and admins", { parameters: [path()] }) },
 		"/api/runs/{id}/cancel": { post: op("runs", "Cancel a run", { parameters: [path()] }) },
 		"/api/run-requests/{id}/cancel": { post: op("runs", "Cancel every run of one request", { parameters: [path()] }) },

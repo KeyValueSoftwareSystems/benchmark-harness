@@ -10,6 +10,9 @@ export function createRunsRouter({ run }: Services): Router {
 	router.get("/runs", async (req, res) => {
 		res.json(await run.list(req.query, sessionOf(req)));
 	});
+	router.get("/compare", async (req, res) => {
+		res.json(await run.compare(req.query));
+	});
 	router.get("/runs/:id", async (req, res) => {
 		res.json(await run.get(req.params.id, sessionOf(req)));
 	});
