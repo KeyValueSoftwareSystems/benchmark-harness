@@ -8,6 +8,7 @@
 	},
 	"scripts": {
 		"start": "node --experimental-strip-types src/server.ts",
+		"migrate": "node --experimental-strip-types src/db/migrateCli.ts",
 		"typecheck": "tsc",
 		"test": "vitest run"
 	},
