@@ -56,7 +56,7 @@ There are no connections or per-user keys: the gateway always calls KV LiteLLM w
 
 ## Health
 
-`GET /healthz` (liveness), `GET /readyz` (Postgres, Redis, k8s API reachable). Unauthenticated, no data.
+`GET /healthz` (liveness), `GET /readyz` (Postgres, Redis reachable; the k8s API check arrives with the real runner in stage 2). Unauthenticated, no data.
 
 ## Rate limits
 
