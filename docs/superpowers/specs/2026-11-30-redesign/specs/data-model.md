@@ -103,7 +103,7 @@ One per "start": `id`, `user_id`, `model_id`, `benchmark_id`, `challenge_keys te
 | request_id | fk run_requests |
 | user_id | denormalised for filtering |
 | model_id, model_name_snapshot | snapshot survives archive/rename |
-| settings_snapshot | jsonb copied at run creation: LiteLLM model id, thinking level, API type, configured LiteLLM base URL (never the key), pricing, context window and max output |
+| settings_snapshot | jsonb copied at run creation, shaped by `backend/src/contracts/settings.ts`: `{modelName, apiType, thinkingLevel, pricing, contextWindow, maxOutputTokens}` (the LiteLLM URL and key are known only to the gateway) |
 | benchmark_id, challenge_id | fk |
 | status | `queued|starting|running|done|error|cancelled|timeout` |
 | cancel_requested | boolean |

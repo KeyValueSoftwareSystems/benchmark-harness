@@ -53,6 +53,12 @@ B sign-in done (not yet tried with a real Google client). Admin-only services ca
 
 A needs C's run rows on Tuesday; until then seed them in the test.
 
+Track A, gateway and fake runner: done. Notes:
+
+- C: write `runs.settings_snapshot` with `settingsSnapshotSchema` (`backend/src/contracts/settings.ts`), and enqueue with `queue.enqueueRun(benchmarkName, runId)`. The worker reads `timeoutSeconds`, `concurrency` and `result.kind` from `benchmarks.spec`.
+- The fake runner makes one model call through the gateway and submits the reply, so a `flag` run succeeds when the answer is `Hello from the fake LiteLLM.`
+- A run left `starting` or `running` by a dead worker is marked `error`; resuming it is still under "After the 29th".
+
 ### Tue 29 afternoon, together
 - [ ] One smoke script for the whole goal above
 
