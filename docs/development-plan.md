@@ -38,8 +38,8 @@ Done. Notes for the tracks:
 
 | | A: gateway and runner | B: sign-in and models | C: benchmarks and runs |
 |---|---|---|---|
-| Mon 28 | Gateway | Google sign-in, roles, `/me` (done) | Spec parser, sample benchmark, load queue, benchmark APIs |
-| Tue 29 | Fake runner, proxy id lifecycle, real LiteLLM check | Model APIs, audit rows (done) | Run APIs: create, list, get, cancel |
+| Mon 28 | Gateway | Google sign-in, roles, `/me` (done) | Spec parser, sample benchmark, load queue, benchmark APIs (done) |
+| Tue 29 | Fake runner, proxy id lifecycle, real LiteLLM check | Model APIs, audit rows (done) | Run APIs: create, list, get, cancel (done) |
 
 C uses a test-only stand-in for the session until B merges. It must not be reachable outside tests.
 
@@ -60,6 +60,14 @@ Track A, gateway and fake runner: done. Notes:
 - C: write `runs.settings_snapshot` with `settingsSnapshotSchema` (`backend/src/contracts/settings.ts`), and enqueue with `queue.enqueueRun(benchmarkName, runId)`. The worker reads `timeoutSeconds`, `concurrency` and `result.kind` from `benchmarks.spec`.
 - The fake runner makes one model call through the gateway and submits the reply, so a `flag` run succeeds when the answer is `Hello from the fake LiteLLM.`
 - A run left `starting` or `running` by a dead worker is marked `error`; resuming it is still under "After the 29th".
+
+Track C, benchmarks and runs: done. Notes:
+
+- The sample benchmark is `docs/sample-benchmark/`. Locally `GIT_PROTOCOLS=https:file` and `REGISTRY=fake` let you register a copy committed inside the backend container; no real image is needed.
+- With the fake runner the sample's runs finish `done` but unsuccessful: its answers are not the fake's reply.
+- Real GHCR digest lookup is tested only against a stubbed `fetch`; the image revision label is not compared.
+- `POST /benchmarks/:id/refresh` is not built (see "After the 29th").
+- `test/support/session.ts` is still used by `container.test.ts` and `models.test.ts`; the track C tests sign in through the Google flow.
 
 ### Tue 29 afternoon, together
 - [ ] One smoke script for the whole goal above
