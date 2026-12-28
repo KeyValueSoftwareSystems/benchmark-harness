@@ -59,7 +59,7 @@ backend/
 ## Auth (better-auth)
 
 - Google social provider only. Restricted two ways: the `hd` hint on the Google request, and a server-side check on the verified email's domain in a `user.create.before` database hook (the hint alone is not a control).
-- Database adapter: Kysely, sharing the same pool. better-auth owns `user`, `session`, `account`, `verification`; the app's `users` data is the better-auth user table extended with `role` (`user` | `admin`) and `last_login`. First admins are seeded from an `ADMIN_EMAILS` env list.
+- Database adapter: Kysely, sharing the same pool. better-auth owns `user`, `session`, `account`, `verification`; the app's `users` data is the better-auth user table extended with `role` (`user` | `admin`) and `last_login`. Anyone in the `ADMIN_EMAILS` env list is made admin at sign-in (audited).
 - Express 5 mounting: `app.all("/api/auth/*splat", toNodeHandler(auth))` registered **before** `express.json()`. A `requireSession` middleware loads the session and attaches `{userId, role}` to the request. (Verify against the installed versions when implementing.)
 - Rate limiting on auth, model and run endpoints.
 

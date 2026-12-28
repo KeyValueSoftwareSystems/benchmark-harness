@@ -38,10 +38,12 @@ Done. Notes for the tracks:
 
 | | A: gateway and runner | B: sign-in and models | C: benchmarks and runs |
 |---|---|---|---|
-| Mon 28 | Gateway | Google sign-in, roles, `/me` | Spec parser, sample benchmark, load queue, benchmark APIs |
+| Mon 28 | Gateway | Google sign-in, roles, `/me` (done) | Spec parser, sample benchmark, load queue, benchmark APIs |
 | Tue 29 | Fake runner, proxy id lifecycle, real LiteLLM check | Model APIs, audit rows | Run APIs: create, list, get, cancel |
 
 C uses a test-only stand-in for the session until B merges. It must not be reachable outside tests.
+
+B sign-in done (not yet tried with a real Google client). Admin-only services call `assertAdmin(sessionOf(req))` from `backend/src/auth/session.ts`.
 
 **A tests:** unknown or expired id 401; wrong path, method or model 403; over call cap 429; URL joining; streaming for all three API types; client abort; no key in logs; run goes queued to done; answer compared in the worker; cancel before start never calls the model.
 
