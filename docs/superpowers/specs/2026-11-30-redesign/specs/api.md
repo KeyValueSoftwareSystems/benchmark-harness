@@ -34,7 +34,7 @@ There are no connections or per-user keys: the gateway always calls KV LiteLLM w
 
 | Method & path | Who | Notes |
 |---|---|---|
-| `POST /runs` `{modelId, benchmarkId, challengeKeys[], requestId}` | U | model must exist in the shared catalog and not be archived; `requestId` is a client-generated idempotency key stored unique on `run_requests` — a repeated id returns the existing request and run ids (no second batch, no second charge); otherwise creates a request and one run per challenge; `201` with the request id and run ids |
+| `POST /runs` `{modelId, benchmarkId, challengeKeys[], requestId}` | U | model must exist in the shared catalog and not be archived; `requestId` is a client-generated idempotency key stored unique on `run_requests` — a repeated id returns the existing request and run ids (no second batch, no second charge); otherwise creates a request and one run per challenge; `201` with `{id, runIds}`, where `id` is the run request. Another user's `requestId` is a `409` |
 | `GET /runs` | U | `?scope=mine` (default) or `all`; filters `benchmarkId`, `status`, `modelId`; summary rows for everyone: who, model, benchmark/challenge, status, success/score, started, duration; no flag, error or trace |
 | `GET /runs/:id` | U | owner/admin: full result, error text and trace link. Other signed-in users: summary only (flag, error text, trace link and details omitted) |
 | `POST /runs/:id/cancel` | U (own) / A | `409` if already terminal |
