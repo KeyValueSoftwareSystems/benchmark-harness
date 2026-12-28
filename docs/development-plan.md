@@ -16,12 +16,23 @@ Stage 1 is the backend and gateway running locally on Docker Compose. Rules are 
 This is tight: there is no slack. If something slips, cut scope, not tests.
 
 ### Mon 28 morning, together: foundation
-- [ ] `backend/`, `gateway/`, `deploy/compose.yml` (Postgres, Redis, fake LiteLLM), `.env.example`
-- [ ] zod config, log redaction, error middleware, `/healthz`, `/readyz`
-- [ ] Kysely migrations for all tables, including the better-auth ones
-- [ ] Agree the contracts: `specs/api.md`, the proxy record in `specs/data-model.md`, the session shape `{userId, role}`
+- [x] `backend/`, `gateway/`, `deploy/compose.yml` (Postgres, Redis, fake LiteLLM), `.env.example`
+- [x] zod config, log redaction, error middleware, `/healthz`, `/readyz`
+- [x] Kysely migrations for all tables, including the better-auth ones
+- [x] Agree the contracts: `specs/api.md`, the proxy record in `specs/data-model.md`, the session shape `{userId, role}`
 
 Tests: bad env stops the service; `/readyz` fails without Postgres or Redis; migrations run twice safely; the stack is healthy from a clean checkout.
+
+Done. Notes for the tracks:
+
+- Start: copy `deploy/.env.example` to `deploy/.env`, set `POSTGRES_PASSWORD` and `BETTER_AUTH_SECRET`, then `docker compose -f deploy/compose.yml up -d --build --wait`. It always uses the fake LiteLLM; add `-f deploy/compose.real.yml` for the real one (costs money).
+- Tests: `npm test` and `npm run typecheck` in `backend/` and `gateway/`, with the stack's Postgres and Redis up.
+- Fill only your own files. Shared and already wired: `app.ts`, `container.ts`, `server.ts`, `*/index.ts`, `contracts/`, `infra/queue.ts`, `auditService`.
+- A: `runExecutor`, `runStateRepo`, `infra/runner.ts`, `infra/fakeRunner.ts`, `queue/runProcessor.ts`, `gateway/src/proxy.ts`. Gateway base-URL normalisation and the metadata-address check are still to do.
+- B: `routers/{users,models,admin}.ts`, their services and repos, `auth/auth.ts`, `auth/session.ts` (returns signed out until then).
+- C: `routers/{benchmarks,runs}.ts`, their services and repos (`runRepo`), `queue/loadProcessor.ts`, `infra/{git,registry}.ts`, new `lib/spec.ts`. Test stand-in for the session: `test/support/session.ts`.
+- Run queues are named `run-<benchmark>`: BullMQ rejects `:`.
+- A new migration needs a new number and an entry in `db/migrate.ts`; tell the other tracks before adding one.
 
 ### Then in parallel
 
