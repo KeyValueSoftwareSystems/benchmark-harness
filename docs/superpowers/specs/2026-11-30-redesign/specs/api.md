@@ -14,7 +14,7 @@ Permissions: **U** = any signed-in user (own data), **A** = admin. "Own" means `
 
 | Method & path | Who | Notes |
 |---|---|---|
-| `GET /benchmarks` | U | current ready version of each benchmark |
+| `GET /benchmarks` | U | current ready version of each benchmark, with `challengeCount` |
 | `GET /benchmarks/:id` | U | version detail. Returns `{id, name, title, description, commitSha, status, challenges: [{id, key, title, prompt, tags}]}`. `context`, `answer` and target `env` values are never included; a test asserts no expected answer appears in any response |
 | `POST /benchmarks` `{gitUrl, ref}` | A | starts a load; `202` with the row in `loading`. Idempotent per `(name, commit_sha)`: if that commit is already `ready` the existing row is returned; if it is `failed` it is reloaded in place. `challengeKeys` elsewhere are the challenge slugs within that benchmark version |
 | `POST /benchmarks/:id/refresh` `{ref?}` | A | registers a new version from the same URL |
@@ -44,7 +44,7 @@ There are no connections or per-user keys: the gateway always calls KV LiteLLM w
 
 | Method & path | Who | Notes |
 |---|---|---|
-| `GET /compare` | U | `?benchmarkId=<id>` (repeatable) and optional `modelId` filter. One query over `runs`: rows per model × benchmark with `runCount`, `passRate`, `avgCostUsd`, `avgDurationMs`, and per-challenge breakdown for drill-down (challenge key, pass rate, avg cost, avg duration). Uses only summary data, so flags are never exposed |
+| `GET /compare` | U | `?benchmarkId=<id>` (repeatable) and optional `modelId` filter. One query over `runs`: rows per model × benchmark with `runCount`, `passRate`, `avgCostUsd`, `avgDurationMs`, and per-challenge breakdown for drill-down (challenge key, pass rate, avg cost, avg duration). Counts `done`, `error` and `timeout` runs; `benchmarkId` is required. Uses only summary data, so flags are never exposed |
 
 ## Admin
 
@@ -52,7 +52,8 @@ There are no connections or per-user keys: the gateway always calls KV LiteLLM w
 |---|---|---|
 | `GET /admin/users` | A | |
 | `PUT /admin/users/:id/role` `{role}` | A | audited; cannot demote the last admin |
-| `GET /admin/audit` | A | filters `actor`, `action`, time range |
+| `GET /admin/audit` | A | newest first; filters `actor` (user id), `action`, `from`, `to` |
+| `GET /admin/benchmarks` | A | every version including `loading` and `failed`, with `gitUrl`, `ref` and load error |
 
 ## Health
 

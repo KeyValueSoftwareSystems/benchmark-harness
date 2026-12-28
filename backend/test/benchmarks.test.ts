@@ -56,7 +56,7 @@ describe("benchmarks", () => {
 		await app.services.benchmark.load(created.body.id);
 
 		const list = await user.agent.get("/api/benchmarks").expect(200);
-		expect(list.body.items).toHaveLength(1);
+		expect(list.body.items).toMatchObject([{ challengeCount: 2 }]);
 		const detail = await user.agent.get(`/api/benchmarks/${created.body.id}`).expect(200);
 		expect(detail.body.challenges.map((item: { key: string }) => item.key)).toEqual(["arithmetic", "secret-file"]);
 		expect(Object.keys(detail.body.challenges[0]).sort()).toEqual(["id", "key", "prompt", "tags", "title"]);
@@ -74,6 +74,9 @@ describe("benchmarks", () => {
 		await app.services.benchmark.load(created.body.id);
 		expect(await status(created.body.id)).toMatchObject({ status: "failed", error: expect.stringContaining("apiVersion") });
 		await user.agent.get(`/api/benchmarks/${created.body.id}`).expect(404);
+		await user.agent.get("/api/admin/benchmarks").expect(403);
+		const every = await admin.agent.get("/api/admin/benchmarks").expect(200);
+		expect(every.body.items[0]).toMatchObject({ id: created.body.id, status: "failed", gitUrl: repo.url, error: expect.stringContaining("apiVersion") });
 
 		const retried = await register().expect(202);
 		expect(retried.body.id).toBe(created.body.id);

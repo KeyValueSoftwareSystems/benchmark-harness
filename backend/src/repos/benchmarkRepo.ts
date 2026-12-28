@@ -70,11 +70,28 @@ export function createBenchmarkRepo(db: Db) {
 				.where("status", "=", "loading")
 				.execute();
 		},
+		/** Every version in any state, newest first. */
+		listAll() {
+			return db
+				.selectFrom("benchmarks")
+				.select([...summary, "git_url as gitUrl", "ref", "load_error as error", "created_at as createdAt"])
+				.orderBy("created_at", "desc")
+				.execute();
+		},
 		/** The newest ready version of each name. */
 		listCurrent() {
 			return db
 				.selectFrom("benchmarks")
 				.select(summary)
+				.select((eb) =>
+					eb
+						.selectFrom("challenges")
+						.select(sql<number>`count(*)::int`.as("n"))
+						.whereRef("challenges.benchmark_id", "=", "benchmarks.id")
+						.$asScalar()
+						.$notNull()
+						.as("challengeCount"),
+				)
 				.distinctOn("name")
 				.where("status", "=", "ready")
 				.orderBy("name")

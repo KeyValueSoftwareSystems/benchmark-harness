@@ -22,5 +22,8 @@ export function createAdminRouter(services: Services): Router {
 	router.get("/admin/audit", async (req, res) => {
 		res.json(await services.audit.list(req.query));
 	});
+	router.get("/admin/benchmarks", async (_req, res) => {
+		res.json({ items: await services.benchmark.listAll(), nextCursor: null });
+	});
 	return router;
 }

@@ -98,7 +98,11 @@ export function createBenchmarkService({ config, db, repos, queue, git, registry
 		},
 
 		async list() {
-			return (await repos.benchmark.listCurrent()).map(summary);
+			return (await repos.benchmark.listCurrent()).map((row) => ({ ...summary(row), challengeCount: row.challengeCount }));
+		},
+
+		async listAll() {
+			return (await repos.benchmark.listAll()).map(({ commit_sha, ...row }) => ({ ...row, commitSha: commit_sha }));
 		},
 
 		async get(id: string) {

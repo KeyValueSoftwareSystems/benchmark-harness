@@ -39,6 +39,7 @@ export const openapi = {
 				],
 			}),
 		},
+		"/api/admin/benchmarks": { get: op("admin", "Every benchmark version with its load state (admin)") },
 		"/api/models": {
 			get: op("models", "List models", { parameters: [query("archived", { type: "string", enum: ["1"] })] }),
 			post: op("models", "Add a model (admin)", {
