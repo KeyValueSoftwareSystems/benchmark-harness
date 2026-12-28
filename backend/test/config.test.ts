@@ -33,5 +33,6 @@ describe("config", () => {
 		});
 		expect(child.status).not.toBe(0);
 		expect(child.stderr).toMatch(/DATABASE_URL/);
-	});
+		// Starting the server takes several seconds on a busy machine.
+	}, 20_000);
 });
