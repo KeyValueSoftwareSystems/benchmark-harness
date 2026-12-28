@@ -1,5 +1,5 @@
 const SECRET_FIELD = /api_?key|secret|token$|password|authorization|cookie|proxy_?id|^answer$|^flag$/i;
-const SECRET_VALUE = /\bsk-[\w-]{8,}|\bBearer\s+[^\s"']+|(?<=:\/\/[^/\s:@]*:)[^/\s@]+(?=@)|(?<=\bproxy:)[\w-]+/g;
+export const SECRET_VALUE = /\bsk-[\w-]{8,}|\bBearer\s+[^\s"']+|(?<=:\/\/[^/\s:@]*:)[^/\s@]+(?=@)|(?<=\bproxy:)[\w-]+/g;
 
 export function redact(value: unknown): string {
 	return JSON.stringify(value, (key, field: unknown) => {

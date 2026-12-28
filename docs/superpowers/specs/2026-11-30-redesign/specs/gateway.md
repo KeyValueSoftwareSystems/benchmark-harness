@@ -39,15 +39,15 @@ flowchart TD
 
 1. Extract the id from `Authorization` or `x-api-key`; look it up. Unknown or expired → `401` with a generic body.
 2. **Path check:** only the chat endpoint(s) the agent needs for the proxy's `apiType` are allowed — `POST /v1/chat/completions` for `openai-completions`, `POST /v1/responses` for `openai-responses`, `POST /v1/messages` for `anthropic-messages`. The incoming path may carry or omit the leading `/v1` (SDKs differ), but nothing else is accepted: other LiteLLM endpoints (e.g. management endpoints) and other methods get a generic `403`.
-3. **Call cap:** increment `proxy:<id>:calls` atomically; if it exceeds `maxCalls` (default 200, configurable), return `429` with `Retry-After` and do not forward. This bounds what a leaked proxy id can spend.
-4. **Model check:** parse the JSON body (within the size cap) and require its `model` field to equal the proxy record's `modelName`; a different model (for example a more expensive one) gets a generic `403` and is not forwarded.
+3. **Call cap:** increment `proxy:<id>:calls` atomically; if it exceeds `maxCalls` (default 200, configurable), return `429` with `Retry-After` (the id's remaining lifetime, since the cap never resets) and do not forward. This bounds what a leaked proxy id can spend.
+4. **Model check:** parse the JSON body (within the size cap) and require its `model` field to equal the proxy record's `modelName`; a different model (for example a more expensive one) gets a generic `403` and is not forwarded. Fields that would make LiteLLM use another model or upstream (`*fallbacks`, `api_base`, `api_key`, `base_url`, `model_list`, `user_config`, `mock_response`) are refused the same way. The body is forwarded re-serialised, so LiteLLM reads exactly what was checked.
 5. Build the upstream URL: the normalized `LITELLM_BASE_URL` plus the **canonical** path from step 2 (always `/v1/...`). Send the static key as `Authorization: Bearer <LITELLM_API_KEY>` for OpenAI-style paths or `x-api-key: <LITELLM_API_KEY>` for `/v1/messages`, plus `anthropic-version` passthrough where applicable.
 6. Forward the request body and allowed headers, **streaming** the response back unchanged (SSE and chunked). Hop-by-hop headers and the incoming proxy-id auth header are dropped; the LiteLLM key is only ever in the upstream request.
-7. Errors from LiteLLM are passed through with their status and body (redacted of anything key-shaped). Gateway-originated failures use `502` or `504`.
+7. Errors from LiteLLM are passed through with their status and body (redacted of anything key-shaped). Gateway-originated failures use `502` or `504`; an upstream redirect is a `502` and is never passed to the agent. Only an allowlist of response headers is returned.
 
 ## Limits
 
-Request body size cap (default 10 MB), upstream timeout aligned with the run deadline, per-id concurrency cap (default 8), and the per-run call cap above (`maxCalls`, default 200). The gateway does not track spend: LiteLLM owns budgets, and token/cost totals come from pi in the agent's result envelope, not from parsing gateway traffic.
+Request body size cap (default 10 MB), upstream timeout equal to the proxy id's remaining lifetime, per-id concurrency cap (default 8), and the per-run call cap above (`maxCalls`, default 200). The gateway does not track spend: LiteLLM owns budgets, and token/cost totals come from pi in the agent's result envelope, not from parsing gateway traffic.
 
 ## Restarts and draining
 
