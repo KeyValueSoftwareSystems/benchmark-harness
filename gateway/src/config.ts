@@ -3,7 +3,10 @@ import { z } from "zod";
 const schema = z.object({
 	PORT: z.coerce.number().int().positive().default(3000),
 	REDIS_URL: z.url({ protocol: /^rediss?$/ }),
-	LITELLM_BASE_URL: z.url({ protocol: /^https?$/ }),
+	// Ends before /v1: the proxy appends the canonical /v1 path itself.
+	LITELLM_BASE_URL: z
+		.url({ protocol: /^https?$/ })
+		.transform((url) => url.replace(/\/+$/, "").replace(/\/v1$/, "")),
 	LITELLM_API_KEY: z.string().min(1),
 });
 

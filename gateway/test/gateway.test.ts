@@ -10,6 +10,7 @@ import { createFakeLitellm } from "../../deploy/fake-litellm/server.ts";
 import { createGateway } from "../src/app.ts";
 import { loadConfig } from "../src/config.ts";
 import { proxyCallsKey, proxyKey, proxyRecordSchema } from "../src/proxyRecord.ts";
+import { assertNotMetadata } from "../src/upstream.ts";
 
 const envFile = new URL("../../deploy/.env", import.meta.url);
 // Only the Redis port is read: tests must never see the LiteLLM key.
@@ -75,5 +76,21 @@ describe("fake LiteLLM", () => {
 		const streamed = await call(true, "k");
 		expect(streamed.headers.get("content-type")).toBe("text/event-stream");
 		expect(await streamed.text()).toContain("data: ");
+	});
+});
+
+describe("upstream address", () => {
+	it("refuses cloud metadata and accepts private addresses", async () => {
+		for (const url of ["http://169.254.169.254", "http://[fd00:ec2::254]:80", "http://[::ffff:169.254.169.254]"]) {
+			await expect(assertNotMetadata(url)).rejects.toThrow("metadata");
+		}
+		await expect(assertNotMetadata("http://10.1.2.3:4000")).resolves.toBeUndefined();
+	});
+});
+
+describe("base URL", () => {
+	it.each(["", "/", "/v1", "/v1/"])("drops a trailing %j", (suffix) => {
+		const env = { REDIS_URL: redisUrl, LITELLM_BASE_URL: `http://llm:4000/proxy${suffix}`, LITELLM_API_KEY: "k" };
+		expect(loadConfig(env).LITELLM_BASE_URL).toBe("http://llm:4000/proxy");
 	});
 });
