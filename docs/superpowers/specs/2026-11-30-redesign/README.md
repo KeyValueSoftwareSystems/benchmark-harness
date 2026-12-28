@@ -78,7 +78,7 @@ How runs are dispatched and executed:
 
 **Chosen (by you):** BullMQ for the queue, so Redis stays. My call on top: the BullMQ processor creates one Kubernetes Job per run and waits on it; Postgres, not BullMQ, is the source of truth for run state; the processor is idempotent (Job named after the run id).
 
-Why keep Redis and BullMQ rather than a Postgres queue (`pg-boss`): the per-benchmark queue `run:<benchmark>` directly models the per-benchmark concurrency limit, and BullMQ gives us delayed retries, stalled-job detection and worker wakeups without hand-rolling them. At the expected load (about 10 concurrent runs) this is small, not a scaling problem; proxy-id lookups on every model call are also a cheap Redis GET. Revisit `pg-boss` and move proxy ids to Postgres only if Redis ends up being the sole reason to run it.
+Why keep Redis and BullMQ rather than a Postgres queue (`pg-boss`): the per-benchmark queue `run-<benchmark>` directly models the per-benchmark concurrency limit, and BullMQ gives us delayed retries, stalled-job detection and worker wakeups without hand-rolling them. At the expected load (about 10 concurrent runs) this is small, not a scaling problem; proxy-id lookups on every model call are also a cheap Redis GET. Revisit `pg-boss` and move proxy ids to Postgres only if Redis ends up being the sole reason to run it.
 
 How a benchmark's agent image comes to exist:
 

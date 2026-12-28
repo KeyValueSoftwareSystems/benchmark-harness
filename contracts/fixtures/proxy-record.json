@@ -1,0 +1,11 @@
+{
+	"proxyId": "fixture-proxy-id",
+	"key": "proxy:fixture-proxy-id",
+	"callsKey": "proxy:fixture-proxy-id:calls",
+	"record": {
+		"runId": "3f2b8c1e-9a4d-4e7b-8f10-6c5d2a1b9e33",
+		"modelName": "fake-model",
+		"apiType": "openai-completions",
+		"maxCalls": 200
+	}
+}
