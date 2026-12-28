@@ -66,7 +66,6 @@ Track C, benchmarks and runs: done. Notes:
 - The sample benchmark is `docs/sample-benchmark/`. Locally `GIT_PROTOCOLS=https:file` and `REGISTRY=fake` let you register a copy committed inside the backend container; no real image is needed.
 - With the fake runner the sample's runs finish `done` but unsuccessful: its answers are not the fake's reply.
 - Real GHCR digest lookup is tested only against a stubbed `fetch`; the image revision label is not compared.
-- `POST /benchmarks/:id/refresh` is not built (see "After the 29th").
 - `test/support/session.ts` is still used by `container.test.ts` and `models.test.ts`; the track C tests sign in through the Google flow.
 
 ### Tue 29 afternoon, together
@@ -79,8 +78,9 @@ Needs: the LiteLLM URL, key and model name. The Google OAuth client is requested
 - [ ] Crash recovery: resume `running`, fail `starting`, re-enqueue lost jobs, no second proxy id
 - [ ] Global run cap and timeout
 - [ ] Gateway graceful drain: open streams finish, new calls get 503
-- [ ] `GET /compare`, rate limits (429 with `Retry-After`)
-- [ ] User admin (last admin cannot be demoted), audit view, benchmark refresh
+- [x] `GET /compare`
+- [ ] Rate limits (429 with `Retry-After`)
+- [x] User admin (last admin cannot be demoted), audit view, benchmark refresh, admin list of every benchmark version
 
 ## Stage 2: real runner (Milan, from 30 Dec)
 
