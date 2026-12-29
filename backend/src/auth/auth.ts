@@ -16,8 +16,9 @@ export function createAuth(config: Config, db: Db) {
 		database: { db, type: "postgres" },
 		secret: config.BETTER_AUTH_SECRET,
 		baseURL: config.BETTER_AUTH_URL,
+		// Without includeGrantedScopes: false the token also carries whatever the user ever granted this Google project.
 		// hd only narrows Google's account picker and ID token; the create hook below is our own check.
-		socialProviders: clientId && clientSecret ? { google: { clientId, clientSecret, hd: domain } } : {},
+		socialProviders: clientId && clientSecret ? { google: { clientId, clientSecret, hd: domain, includeGrantedScopes: false } } : {},
 		user: {
 			additionalFields: {
 				role: { type: "string", required: true, defaultValue: "user", input: false },

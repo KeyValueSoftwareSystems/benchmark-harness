@@ -46,6 +46,8 @@ describe("sign-in", () => {
 	it("signs a company account in as a user", async () => {
 		const { agent, authorize, callback } = await signInWithGoogle(app, company("dev@keyvalue.systems"));
 		expect(authorize.searchParams.get("hd")).toBe("keyvalue.systems");
+		expect(authorize.searchParams.get("scope")?.split(" ").sort()).toEqual(["email", "openid", "profile"]);
+		expect(authorize.searchParams.has("include_granted_scopes")).toBe(false);
 		expect(callback.headers.location).toBe("/api/me");
 		const me = await agent.get("/api/me").expect(200);
 		expect(me.body).toEqual({ id: expect.any(String), email: "dev@keyvalue.systems", name: "Test Person", role: "user" });
